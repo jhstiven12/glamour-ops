@@ -534,6 +534,15 @@ show_status() {
   echo -e "  ${C_GRAY}Backend API:   ${C_CYAN}http://localhost:${PORTS[backend]}/health${N}"
   echo -e "  ${C_GRAY}Meilisearch:   ${C_CYAN}http://localhost:${PORTS[meilisearch]}/health${N}"
 
+  echo -e "\n  ${C_PINK}>> ${B}REPOSITORIOS DE CÓDIGO FUENTE${N}"
+  printf "  ${B}%-18s %s${N}\n" "COMPONENTE" "REPO"
+  printf "  ${D}%-18s %s${N}\n" "──────────────────" "────────────────────────────────────────"
+  printf "  %-18s ${C_CYAN}%s${N}\n" "Backend API"    "github.com/jhstiven12/glamour-api"
+  printf "  %-18s ${C_CYAN}%s${N}\n" "Storefront"     "github.com/jhstiven12/glamour-storefront"
+  printf "  %-18s ${C_CYAN}%s${N}\n" "Admin Panel"    "github.com/jhstiven12/glamour-admin"
+  printf "  %-18s ${C_CYAN}%s${N}\n" "POS Frontend"   "github.com/jhstiven12/glamour-pos"
+  printf "  %-18s ${C_CYAN}%s${N}\n" "Ops / Scripts"  "github.com/jhstiven12/glamour-ops"
+
   echo -e "\n  ${C_PINK}>> ${B}SERVICIOS EXTERNOS${N}"
   printf "  ${B}%-14s %-25s %s${N}\n" "SERVICIO" "DESCRIPCIÓN" "ESTADO"
   printf "  ${D}%-14s %-25s %s${N}\n" "──────────────" "─────────────────────────" "────────"
