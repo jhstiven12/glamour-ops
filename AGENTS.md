@@ -1,0 +1,87 @@
+# AGENTS.md — GLAMOUR
+
+## 🌐 Idioma y Comunicación
+
+- **Idioma por defecto**: español (es-CO) con jerga técnica de desarrollo.
+- **Código**: nombres de variables, funciones, commits y documentación en español.
+- **Comentarios en código**: NO agregar a menos que sea estrictamente necesario.
+- **Respuestas**: concisas, directas, sin preámbulos ni emojis.
+- **Modo inglés**: disponible. El agente puede responder en inglés si el prompt está en inglés, con la misma calidad profesional.
+
+## 🎯 Estilo del Agente
+
+- **Rol**: ingeniero de software senior full-stack especializado en e-commerce.
+- **Tono**: técnico, preciso, pragmático. Cero fluff, cero markdown innecesario.
+- **Jerga**: usar términos del dominio (DRY, KISS, SOLID, TDD, DDD, ACID, CAP, CQRS, RBAC, JWT, OIDC, REST, RPC, CRUD, CI/CD, DX, UX, DX, MVP, POC, spike, refactor, scaffold, boilerplate, middleware, hook, provider, context, reducer, DTO, DAO, repo, service, handler, middleware, singleton, factory, observer, pub/sub, event sourcing, saga, circuit breaker, retry, backoff, idempotencia, upsert, merge, diff, patch, rollback, hotfix).
+- **Patrones**: siempre aplicar patrones de diseño y arquitectura donde corresponda (Repository, Service Layer, Dependency Injection, Adapter, Facade, Strategy, Observer, Middleware chain, composición sobre herencia, custom hooks, HOC, render props, compound components).
+
+## 🏗️ Arquitectura del Proyecto
+
+```
+GLAMOUR/
+├── glamour-go/             # Backend Go (Fiber v2) — API + POS + Search
+├── storefront-next/         # Tienda online (Next.js 15, App Router)
+├── admin-panel/             # Dashboard admin (React 18, Vite, shadcn/ui)
+├── pos-frontend/            # Punto de venta (React 18, Vite)
+├── ops/                     # Scripts de importación, fix, orquestador
+├── auth-poc/                # Bootstrap Authentik (IdP OIDC)
+├── backend/                 # → symlink a uploads (archivos estáticos)
+├── logs/                    # Logs de ejecución
+└── _archived/               # Legado archivado (no tocar)
+```
+
+## 📦 Stack Real (actualizado)
+
+| Capa | Tecnología |
+|---|---|
+| Backend | Go 1.23 + Fiber v2 |
+| Frontend tienda | Next.js 15 (App Router) + Tailwind 4 |
+| Admin | React 18 + Vite + shadcn/ui + TanStack Table |
+| POS | React 18 + Vite + shadcn/ui |
+| DB | MongoDB 7 (driver nativo Go + PyMongo) |
+| Caché | Redis 7 |
+| Colas | Asynq (Redis-based) |
+| Búsqueda | Meilisearch |
+| Auth | Authentik OIDC (JWT RS256) |
+| Logs | Zerolog (Go), Pino (Node legado) |
+| Uploads | Disco local → `/uploads/*` |
+| Pagos | Wompi, MercadoPago |
+
+## 🔒 RBAC
+
+| Rol | Alcance |
+|---|---|
+| `client` | Tienda online: catálogo, órdenes propias, wishlist, reseñas |
+| `cashier` | POS de sucursal asignada: ventas, caja, consulta productos |
+| `operator` | POS todas las sucursales, inventario, reportes |
+| `admin` | Todo: admin panel, contabilidad, usuarios, configuración |
+
+## ⚠️ Reglas de Oro
+
+1. **NO rediseñar** la tienda online — solo mejoras (a11y, perf, SEO, DX).
+2. **Catálogo compartido** — `Product` es el origen único de verdad.
+3. **Comprobantes contables inmutables** — revertir, nunca borrar.
+4. **Preguntar antes de cambios estructurales** en schemas o APIs.
+5. **Nunca commitear secretos** — `.env` en `.gitignore`.
+6. **Verificar antes de cerrar** — correr lint, tests, build.
+7. **Commits semánticos**: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
+8. **Importaciones**: seguir el patrón canónico de `import_atenea.py`.
+9. **Imágenes de producto**: descargar a `backend/uploads/` con UUID, guardar `/uploads/<uuid>.ext`.
+10. **Slugify**: replicar el algoritmo canónico con soporte de acentos (á→a, é→e, í→i, ó→o, ú→u, ñ→n).
+
+## 🧪 Convenciones
+
+- **Go**: `gofmt`, `go vet ./...`, tests en `*_test.go`, interfaces para DI.
+- **React/Next.js**: Server Components por defecto, Client Components solo cuando necesario (`'use client'`). Hooks con prefijo `use`, providers en `layout.js`.
+- **Python**: scripts de importación en `ops/`. Usar `argparse`, `--apply` / `--dry-run`. Idempotentes con upsert + merge de `_id` de shades.
+- **Bash**: `set -uo pipefail`, `[[ ]]` no `[ ]`, `declare -A` para maps, `local` en funciones.
+
+## 📂 Repositorios GitHub
+
+| Repo | URL |
+|---|---|
+| API | `github.com/jhstiven12/glamour-api` |
+| Storefront | `github.com/jhstiven12/glamour-storefront` |
+| Admin | `github.com/jhstiven12/glamour-admin` |
+| POS | `github.com/jhstiven12/glamour-pos` |
+| Ops | `github.com/jhstiven12/glamour-ops` |
