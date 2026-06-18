@@ -18,7 +18,9 @@
 set -uo pipefail
 
 # ── Configuración ──────────────────────────────────────────────────────────
-PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# El script vive en ops/ — la raíz del proyecto es un nivel arriba
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 LOG_DIR="${PROJECT_DIR}/logs/startup"
 PID_DIR="${PROJECT_DIR}/.pids"
 
