@@ -1,0 +1,11 @@
+uploads/
+logs/
+*.log
+__pycache__/
+*.pyc
+*.png
+*.jpg
+*.html
+scraped_*.json
+trendy_*.json
+trendy_*.xlsx
