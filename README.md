@@ -1,107 +1,177 @@
-# Glamour Ops
+<div align="center">
 
-Herramientas operativas de GLAMOUR — scripts de importación de productos, corrección de datos, orquestación de servicios y documentación del sistema.
+# 🔧 GLAMOUR Ops
 
-## Estructura
+**Herramientas operativas — importación, corrección de datos y orquestación**
+
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
+[![MongoDB](https://img.shields.io/badge/MongoDB-7-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://mongodb.com)
+[![Bash](https://img.shields.io/badge/Bash-5-4EAA25?style=for-the-badge&logo=gnubash&logoColor=white)](https://gnu.org/software/bash)
+[![Shopify](https://img.shields.io/badge/Shopify-API-7AB55C?style=for-the-badge&logo=shopify&logoColor=white)](#)
+[![WooCommerce](https://img.shields.io/badge/WooCommerce-Scraping-96588A?style=for-the-badge&logo=woo&logoColor=white)](#)
+
+</div>
+
+---
+
+## 🗂️ Estructura
 
 ```
 ops/
-├── start.sh                     # Orquestador de servicios (start, stop, restart, status, health, logs)
-├── CLAUDE.md                    # Documento de arquitectura y directrices del proyecto
-├── README.md                    # Este archivo
+├── 📜 start.sh                     # Orquestador de servicios
+├── 📘 CLAUDE.md                    # Documento de arquitectura del sistema
+├── 📘 README.md                    # Este archivo
 │
-├── import_atenea.py             # Import: ateneaprofesional.com (Shopify) → 228 productos, 417 tonos, 1790 imgs
-├── import_elaya.py              # Import: elayabelleza.com (WooCommerce + HTML scraping) → 86 productos, 206 tonos
-├── import_anikmakeup.py         # Import: anikmakeup.com (Shopify) → 49 productos, 124 tonos
-├── import_clickhair.py          # Import: clickhair.com.co (Shopify) → 34 productos, 57 tonos
-├── import_origenbotanico.py     # Import: origenbotanico.com (Shopify) → 21 productos, 23 tonos
-├── import_bloomshell.py         # Import: bloomshell.co (WooCommerce Store API) — legado
-├── import_samy.py               # Import: samycosmetics.com (VTEX API) — legado
-├── import_trendy_full.py        # Import: maquillajetrendyshop.com (Playwright + VTEX) — legado
-├── import_vtex_all.py           # Import: maquillajetrendyshop.com (VTEX API) — todos los productos
+├── 🛒 Scripts de Importación
+│   ├── import_atenea.py            # Atenea Profesional    → 228 prod · 417 tonos · 1790 imgs
+│   ├── import_elaya.py             # Elaya                 →  86 prod · 206 tonos ·  325 imgs
+│   ├── import_anikmakeup.py        # Anik Makeup           →  49 prod · 124 tonos ·  341 imgs
+│   ├── import_clickhair.py         # Click Hair            →  34 prod ·  57 tonos ·  170 imgs
+│   ├── import_origenbotanico.py    # Origen Botánico       →  21 prod ·  23 tonos ·   85 imgs
+│   ├── import_bloomshell.py        # Bloomshell (legado)   → WooCommerce Store API
+│   ├── import_samy.py              # Samy Cosmetics        → VTEX Catalog API
+│   ├── import_trendy_full.py       # Trendy Shop           → Playwright + VTEX
+│   └── import_vtex_all.py          # Trendy Shop           → VTEX API (todos)
 │
-├── fix_shade_colors.py          # Fix: asigna hex reales a tonos desde diccionario ES+EN (150+ colores)
+├── 🎨 fix_shade_colors.py          # Corrección de hex de tonos (150+ colores ES+EN)
 │
-└── scripts/
-    ├── seed_product_images.js   # mongosh: asigna imágenes Unsplash por categoría
-    ├── migrate_legacy_stockmovements.js  # Migración de datos históricos
-    ├── bench/                   # Scripts de benchmark
-    └── gen-plantilla-cargue.mjs # Generador de plantilla Excel para carga de inventario
+└── 📂 scripts/
+    ├── seed_product_images.js      # mongosh: imágenes Unsplash por categoría
+    ├── migrate_legacy_stockmovements.js
+    ├── gen-plantilla-cargue.mjs    # Plantilla Excel para carga de inventario
+    └── bench/                      # Scripts de benchmark
 ```
 
-## Dependencia
+## 📦 Stack Operativo
+
+| 🐍 Script | 📡 Fuente | 🔌 Driver DB |
+|---|---|---|
+| `import_atenea.py` | Shopify `products.json` | PyMongo |
+| `import_elaya.py` | WooCommerce + HTML scraping | PyMongo |
+| `import_anikmakeup.py` | Shopify `products.json` | PyMongo |
+| `import_clickhair.py` | Shopify `products.json` | PyMongo |
+| `import_origenbotanico.py` | Shopify `products.json` | PyMongo |
+| `import_bloomshell.py` | WooCommerce Store API | PyMongo |
+| `import_samy.py` | VTEX Catalog API | PyMongo |
+| `import_trendy_full.py` | Playwright + VTEX scraping | PyMongo |
+| `import_vtex_all.py` | VTEX Catalog API | PyMongo |
+| `fix_shade_colors.py` | MongoDB (read/write) | PyMongo |
+| `start.sh` | systemd + process mgmt | — |
+
+## 🔗 Dependencia
 
 ```
-MongoDB ───────────────────────► Todos los scripts escriben a mongodb://localhost:27017/glamour
+┌───────────────────────────────────────────────┐
+│  MongoDB :27017/glamour                       │
+│  → Todos los scripts leen/escriben productos  │
+└───────────────────────────────────────────────┘
 ```
 
-## Scripts de Importación
+---
 
-Cada script de importación sigue el patrón canónico definido por `import_samy.py`:
+## 🛒 Scripts de Importación — Patrón Canónico
 
-1. **Fetch** de productos desde la fuente (Shopify `products.json`, WooCommerce API, HTML scraping con Playwright)
-2. **Mapeo** de categorías vía keywords (nombre + tags del producto → categoría GLAMOUR)
-3. **Extracción** de tonos (variantes, swatches, opciones de `<select>`)
-4. **Descarga** de imágenes con `ThreadPoolExecutor` → `backend/uploads/` → `/uploads/<uuid>.jpg`
-5. **Upsert** en MongoDB con merge de `_id` de tonos existentes (preserva referencias de carritos/órdenes)
-6. **Reporte** de categorías asignadas y productos sin mapear
+Cada script sigue el mismo flujo (definido por `import_samy.py`):
 
-### Uso
+```
+┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
+│ 1.FETCH  │───▶│2.EXTRACT │───▶│ 3.MAP    │───▶│4.DOWNLOAD│───▶│ 5.UPSERT │
+│          │    │          │    │          │    │          │    │          │
+│ Shopify  │    │ Nombre   │    │ Categoría│    │ Imágenes │    │ MongoDB  │
+│ WC API   │    │ Precio   │    │ keywords │    │ → uploads│    │ upsert   │
+│ VTEX API │    │ Tonos    │    │ Marca    │    │ Thread   │    │ merge id │
+│ HTML     │    │ Descr.   │    │ Slug     │    │ Pool     │    │ shades   │
+└──────────┘    └──────────┘    └──────────┘    └──────────┘    └──────────┘
+```
+
+### 🔑 Características
+
+| ✅ Feature | 📝 Detalle |
+|---|---|
+| **Idempotente** | Re-ejecución segura: upsert por `productCode`, merge de `_id` de tonos |
+| **Dry-run** | `python3 import_x.py` → muestra resumen sin escribir |
+| **Tonos reales** | Extrae variantes de Shopify, swatches de WooCommerce, `<select>` de HTML |
+| **Categorización** | Keyword mapping ES+EN con word-boundary para evitar falsos positivos |
+| **Imágenes locales** | Descarga con `ThreadPoolExecutor(8)`, UUID filenames, `/uploads/` paths |
+| **Fallback** | Hotlink si falla la descarga; categoría por defecto si no hay keyword match |
+
+### 🚀 Uso
 
 ```bash
-# Dry-run (no escribe en DB, no descarga imágenes)
+# Dry-run — previsualiza sin modificar nada
 python3 import_atenea.py
 
-# Apply — escribe en DB y descarga imágenes
+# Apply — importa productos + descarga imágenes
 python3 import_atenea.py --apply
 
-# Apply sin descargar imágenes (mantiene hotlinks existentes)
+# Apply sin imágenes — solo metadatos, mantiene hotlinks
 python3 import_atenea.py --apply --no-images
 ```
 
-Todos los scripts son **idempotentes**: se pueden re-ejecutar sin duplicar datos.
+---
 
-## Fix de Colores de Tonos
+## 🎨 Fix de Colores de Tonos
 
-`fix_shade_colors.py` corrige los hex de los tonos en la base de datos:
+**Problema**: los 2.036 tonos del catálogo tenían `#FF8C6B` uniforme (coral-rosado).  
+**Solución**: diccionario ES+EN de 150+ colores de maquillaje + fallback por categoría.
 
-- **Antes**: todos los 2.036 tonos tenían `#FF8C6B` (coral-rosado uniforme)
-- **Ahora**: 65 hex únicos asignados desde un diccionario ES+EN de 150+ colores de maquillaje
+```
+┌─────────────────────────────────────────────────────────────┐
+│  ANTES:  2.036 tonos → 1 solo hex (#FF8C6B)               │
+│  AHORA:  2.036 tonos → 65 hex únicos                       │
+│                                                             │
+│  Ejemplos:                                                  │
+│    "BROWN"       → #6B4423   "Beige"     → #E8C9A8        │
+│    "BURGUNDY"    → #6B1F2B   "Espresso"  → #5C3A21        │
+│    "Porcelana"   → #F5E6D3   "Rosado"    → #E91E63        │
+│    "Amarillo"    → #F5C518   "Morado"    → #7B3F97        │
+└─────────────────────────────────────────────────────────────┘
+```
 
 ```bash
 python3 fix_shade_colors.py          # dry-run
-python3 fix_shade_colors.py --apply  # aplicar cambios en DB
+python3 fix_shade_colors.py --apply  # aplicar cambios
 ```
 
-## Orquestador (`start.sh`)
+---
+
+## 🎛️ Orquestador (`start.sh`)
 
 ```bash
-./start.sh              # Inicia todos los servicios en orden de dependencia
-./start.sh stop         # Detiene todo (fuerza kill + libera puertos)
-./start.sh restart      # Reinicio robusto: kill → verify ports free → start
-./start.sh status       # Estado de cada servicio + URLs + repos GitHub
-./start.sh health       # Health check rápido de todos los endpoints
-./start.sh logs         # Logs en tiempo real (tail -f)
-./start.sh creds        # Credenciales de prueba por rol
+./start.sh              # ▶ Inicia todos los servicios
+./start.sh stop         # ⏹ Detiene todo (kill + libera puertos)
+./start.sh restart      # 🔄 Reinicio robusto (verify ports free)
+./start.sh status       # 📊 Estado + URLs + repos GitHub
+./start.sh health       # 🩺 Health check de todos los endpoints
+./start.sh logs         # 📜 Logs en tiempo real
+./start.sh creds        # 🔑 Credenciales de prueba por rol
 ```
 
-El orquestador levanta en orden:
+### Orden de inicio
+
 ```
-MongoDB → Redis → Meilisearch → Backend API + POS → Storefront → Admin Panel → POS Frontend
+MongoDB → Redis → Meilisearch → Backend API + POS → Storefront → Admin → POS Frontend
 ```
 
-## Stack Operativo
+---
 
-| Script | Lenguaje | DB Driver | Fuente de datos |
+## 📊 Marcas Importadas
+
+| 🏷 Marca | 📦 Productos | 🎨 Tonos | 🖼 Imágenes |
 |---|---|---|---|
-| `import_atenea.py` | Python 3 | PyMongo | Shopify `products.json` |
-| `import_elaya.py` | Python 3 | PyMongo | WooCommerce HTML scraping |
-| `import_anikmakeup.py` | Python 3 | PyMongo | Shopify `products.json` |
-| `import_clickhair.py` | Python 3 | PyMongo | Shopify `products.json` |
-| `import_origenbotanico.py` | Python 3 | PyMongo | Shopify `products.json` |
-| `import_bloomshell.py` | Python 3 | PyMongo | WooCommerce Store API |
-| `import_samy.py` | Python 3 | PyMongo | VTEX Catalog API |
-| `import_trendy_full.py` | Python 3 | PyMongo + Playwright | VTEX scraping |
-| `import_vtex_all.py` | Python 3 | PyMongo | VTEX Catalog API |
-| `fix_shade_colors.py` | Python 3 | PyMongo | MongoDB (lectura/escritura) |
-| `start.sh` | Bash 4 | — | systemd + process |
+| **Atenea Profesional** | 228 | 417 | 1.790 |
+| **Elaya** | 86 | 206 | 325 |
+| **Anik Makeup** | 49 | 124 | 341 |
+| **Click Hair** | 34 | 57 | 170 |
+| **Origen Botánico** | 21 | 23 | 85 |
+| **Bloomshell** | ~100 | ~587 | hotlink |
+| **Trendy** | ~335 | ~455 | hotlink |
+| **Samy** | 8 | 28 | hotlink |
+
+---
+
+<div align="center">
+
+**[⚙️ API](https://github.com/jhstiven12/glamour-api) · [🏠 Storefront](https://github.com/jhstiven12/glamour-storefront) · [📊 Admin](https://github.com/jhstiven12/glamour-admin) · [🖥️ POS](https://github.com/jhstiven12/glamour-pos)**
+
+</div>
