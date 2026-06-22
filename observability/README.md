@@ -184,14 +184,34 @@ curl -sS -G "http://localhost:3100/loki/api/v1/query_range" \
 - Volumen estimado: ~50 MB/día con 1.000 sesiones/día y 50 eventos/sesión
 - Si el volumen se llena: `docker volume rm glamour-go_loki_data` (BORRA LOGS)
 
-## Configurar destinos de alertas
+## Apps que emiten logs y eventos
 
-Loki no tiene un sistema de alertas built-in como OpenObserve. Las
-alertas se configuran en Grafana:
-`Alerting → Alert rules → New alert rule` y se entrega vía
-`Contact points` (email, Slack, webhook, PagerDuty). El dashboard
-`glamour-errors.json` incluye 4 paneles de referencia pero las
-alertas hay que crearlas en la UI.
+Las 4 fuentes de telemetría se separan en `service` (label de Loki) para
+mantener streams distintos y queries limpias:
+
+| App | service (logs técnicos) | service (eventos) | Stack |
+|---|---|---|---|
+| **Backend Go** (`glamour-go`) | `glamour-api` | (no emite eventos) | Go 1.23 + Fiber v2 |
+| **Storefront** (`storefront-next`) | `storefront-next` | `storefront-events` | Next.js 16.2.9 + React 19 |
+| **Admin Panel** (`admin-panel`) | `admin-panel` | `admin-events` | React 18 + Vite 5 |
+| **POS Frontend** (`pos-frontend`) | `pos-frontend` | `pos-events` | React 18 + Vite 5 |
+
+Cada app tiene su propio `lib/transaction.js`, `lib/logger.js` y
+`lib/analytics.js` con el mismo patrón:
+
+- `transaction_id` en `sessionStorage` (1 por tab del browser)
+- `session_id` en `localStorage` (1 por sesión del browser)
+- Logger con batching async (flush 2s, cap 50 entries)
+- PII redact antes de salir del browser (defense in depth)
+- `navigator.sendBeacon` en `pagehide` para no perder logs al cerrar
+- Axios interceptor añade `X-Request-Id` y `X-Session-Id` a cada request
+
+Para listar todos los `service` activos en Loki:
+
+```bash
+curl -sS -u admin:glamour \
+  "http://localhost:3050/api/datasources/proxy/1/loki/api/v1/label/service/values" | python3 -m json.tool
+```
 
 ## Rotación de `TELEMETRY_SALT`
 
