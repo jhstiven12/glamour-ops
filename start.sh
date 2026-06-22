@@ -29,6 +29,8 @@ declare -A PORTS=(
   [mongod]=27017
   [redis]=6379
   [meilisearch]=7700
+  [loki]=3100
+  [grafana]=3050
   [backend]=6010
   [pos-backend]=6001
   [storefront]=3000
@@ -179,6 +181,8 @@ run_health() {
   printf "  %-18s %-7s %-16s %s\n" "MongoDB" "${PORTS[mongod]}" "Base de Datos" "$(health_check_single "MongoDB" "${PORTS[mongod]}")"
   printf "  %-18s %-7s %-16s %s\n" "Redis" "${PORTS[redis]}" "Caché / Colas" "$(health_check_single "Redis" "${PORTS[redis]}")"
   printf "  %-18s %-7s %-16s %s\n" "Meilisearch" "${PORTS[meilisearch]}" "Búsqueda" "$(health_check_single "Meilisearch" "${PORTS[meilisearch]}" "http://localhost:${PORTS[meilisearch]}/health")"
+  printf "  %-18s %-7s %-16s %s\n" "Loki" "${PORTS[loki]}" "Log store" "$(health_check_single "Loki" "${PORTS[loki]}" "http://localhost:${PORTS[loki]}/ready" 5)"
+  printf "  %-18s %-7s %-16s %s\n" "Grafana" "${PORTS[grafana]}" "Observabilidad UI" "$(health_check_single "Grafana" "${PORTS[grafana]}" "http://localhost:${PORTS[grafana]}/api/health" 10)"
   printf "  %-18s %-7s %-16s %s\n" "Backend API" "${PORTS[backend]}" "Go (Fiber)" "$(health_check_single "Backend" "${PORTS[backend]}" "http://localhost:${PORTS[backend]}/health")"
   printf "  %-18s %-7s %-16s %s\n" "Storefront" "${PORTS[storefront]}" "Next.js" "$(health_check_single "Storefront" "${PORTS[storefront]}" "http://localhost:${PORTS[storefront]}" 3)"
   printf "  %-18s %-7s %-16s %s\n" "Admin Panel" "${PORTS[admin-panel]}" "React (Vite)" "$(health_check_single "Admin" "${PORTS[admin-panel]}" "http://localhost:${PORTS[admin-panel]}" 3)"
@@ -189,6 +193,36 @@ run_health() {
 # ══════════════════════════════════════════════════════════════════════════
 #  INICIO DE SERVICIOS
 # ══════════════════════════════════════════════════════════════════════════
+
+start_observability() {
+  step "0/7  Loki + Grafana (puertos ${PORTS[loki]}/${PORTS[grafana]})"
+  if port_open "${PORTS[loki]}" 2>/dev/null && port_open "${PORTS[grafana]}" 2>/dev/null; then
+    ok "Loki + Grafana ya están corriendo"
+    return 0
+  fi
+  if ! command -v docker &>/dev/null; then
+    warn "docker no disponible — saltando observability (los logs del backend se quedan solo en stdout)"
+    warn "  → instala docker y vuelve a correr este script"
+    return 0
+  fi
+  info "Iniciando Loki + Grafana (Docker)..."
+  if ! (cd "${PROJECT_DIR}/glamour-go" && docker compose up -d loki grafana); then
+    fail "No se pudo iniciar observability"
+    return 1
+  fi
+  if wait_http "http://localhost:${PORTS[loki]}/ready" 60 "Loki"; then
+    ok "Loki listo en puerto ${PORTS[loki]}"
+  else
+    fail "Loki no respondió"
+    return 1
+  fi
+  if wait_http "http://localhost:${PORTS[grafana]}/api/health" 60 "Grafana"; then
+    ok "Grafana listo en puerto ${PORTS[grafana]}"
+  else
+    fail "Grafana no respondió"
+    return 1
+  fi
+}
 
 start_mongodb() {
   step "1/7  MongoDB (puerto ${PORTS[mongod]})"
@@ -633,6 +667,7 @@ start_all() {
   start_mongodb       || { fail "MongoDB es crítico — abortando"; exit 1; }
   start_redis         || { fail "Redis es crítico — abortando"; exit 1; }
   start_meilisearch   || warn "Meilisearch no arrancó — la búsqueda estará caída"
+  start_observability || warn "Loki/Grafana no arrancó — los logs del backend se quedan solo en stdout"
 
   start_backend       || { ((failed++)); warn "Backend falló — los frontends no servirán datos"; }
 
