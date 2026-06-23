@@ -3,7 +3,7 @@
 #  GLAMOUR — Script de inicio orquestado v3 (Docker Compose)
 #
 #  Levanta TODO el stack con docker compose:
-#    mongo, redis, meilisearch, loki, grafana, asynqmon,
+#    mongo, redis, meilisearch, hyperdx, asynqmon,
 #    glamour-api, glamour-pos, storefront, admin-panel, pos-frontend
 #
 #  Uso:
@@ -36,8 +36,7 @@ declare -A COMPOSE_SVC=(
   [mongo]=glamour-mongo
   [redis]=glamour-redis
   [meilisearch]=glamour-meili
-  [loki]=glamour-loki
-  [grafana]=glamour-grafana
+  [hyperdx]=glamour-hyperdx
   [asynqmon]=glamour-asynqmon
   [api]=glamour-api
   [pos]=glamour-pos
@@ -60,8 +59,7 @@ declare -A PORTS=(
   [mongo]=27017
   [redis]=6379
   [meilisearch]=7700
-  [loki]=3100
-  [grafana]=3050
+  [hyperdx]=8080
   [api]=6010
   [pos]=6001
   [storefront]=3000
@@ -243,8 +241,7 @@ start_all() {
 
   step "Esperando health checks (puede tardar 30-60s)"
   local checks=(
-    "loki        http://localhost:${PORTS[loki]}/ready        60"
-    "grafana     http://localhost:${PORTS[grafana]}/api/health 60"
+    "hyperdx     http://localhost:${PORTS[hyperdx]}/            90"
     "meilisearch http://localhost:${PORTS[meilisearch]}/health 30"
     "api         http://localhost:${PORTS[api]}/health       30"
     "pos         http://localhost:${PORTS[pos]}/health        30"
@@ -281,7 +278,7 @@ start_all() {
   echo -e "  ${C_CYAN}🖥  POS:${N}         http://localhost:${PORTS[pos-frontend]}"
   echo -e "  ${C_CYAN}⚙️  API:${N}         http://localhost:${PORTS[api]}/api/v1"
   echo -e "  ${C_CYAN}🔍 Búsqueda:${N}    http://localhost:${PORTS[meilisearch]}"
-  echo -e "  ${C_CYAN}📈 Grafana:${N}     http://localhost:${PORTS[grafana]}"
+  echo -e "  ${C_CYAN}📈 HyperDX:${N}     http://localhost:${PORTS[hyperdx]}"
   echo ""
   echo -e "  ${D}./start.sh status | logs <svc> | health | creds | stop | restart | build${N}"
   echo ""
@@ -319,8 +316,7 @@ show_status() {
     [mongo]="MongoDB 7"
     [redis]="Redis 7"
     [meilisearch]="Meilisearch"
-    [loki]="Loki 3.5"
-    [grafana]="Grafana 11"
+    [hyperdx]="HyperDX (ClickHouse + OTel)"
     [asynqmon]="Asynqmon"
     [api]="Go (Fiber v2)"
     [pos]="Go (Fiber v2)"
@@ -329,7 +325,7 @@ show_status() {
     [pos-frontend]="React (Vite)"
   )
 
-  local svc_order=(mongo redis meilisearch loki grafana asynqmon api pos storefront admin pos-frontend)
+  local svc_order=(mongo redis meilisearch hyperdx asynqmon api pos storefront admin pos-frontend)
 
   for svc in "${svc_order[@]}"; do
     local container="${COMPOSE_SVC[$svc]}"
@@ -367,10 +363,9 @@ show_status() {
   echo -e "  ${C_GRAY}Admin Panel:   ${C_CYAN}http://localhost:${PORTS[admin]}${N}"
   echo -e "  ${C_GRAY}POS Frontend:  ${C_CYAN}http://localhost:${PORTS[pos-frontend]}${N}"
   echo -e "  ${C_GRAY}Backend API:   ${C_CYAN}http://localhost:${PORTS[api]}/health${N}"
-  echo -e "  ${C_GRAY}Grafana:       ${C_CYAN}http://localhost:${PORTS[grafana]}${N}"
-  echo -e "  ${C_GRAY}Loki:          ${C_CYAN}http://localhost:${PORTS[loki]}/ready${N}"
+  echo -e "  ${C_GRAY}HyperDX:       ${C_CYAN}http://localhost:${PORTS[hyperdx]}${N}"
   echo -e "  ${C_GRAY}Meilisearch:   ${C_CYAN}http://localhost:${PORTS[meilisearch]}/health${N}"
-  echo -e "  ${C_GRAY}Asynqmon:      ${C_CYAN}http://localhost:8080${N}"
+  echo -e "  ${C_GRAY}Asynqmon:      ${C_CYAN}http://localhost:8081${N}"
 
   echo ""
   echo -e "  ${D}Logs: ./start.sh logs <servicio>  (api, pos, storefront, admin, pos-frontend, ...)${N}"
@@ -390,8 +385,7 @@ run_health() {
     [mongo]=""
     [redis]=""
     [meilisearch]="http://localhost:${PORTS[meilisearch]}/health"
-    [loki]="http://localhost:${PORTS[loki]}/ready"
-    [grafana]="http://localhost:${PORTS[grafana]}/api/health"
+    [hyperdx]="http://localhost:${PORTS[hyperdx]}/"
     [api]="http://localhost:${PORTS[api]}/health"
     [pos]="http://localhost:${PORTS[pos]}/health"
     [storefront]="http://localhost:${PORTS[storefront]}"
@@ -399,7 +393,7 @@ run_health() {
     [pos-frontend]="http://localhost:${PORTS[pos-frontend]}"
   )
 
-  for svc in mongo redis meilisearch loki grafana api pos storefront admin pos-frontend; do
+  for svc in mongo redis meilisearch hyperdx api pos storefront admin pos-frontend; do
     local url="${HEALTH_URLS[$svc]}"
     local port="${PORTS[$svc]:-—}"
     local stat_str

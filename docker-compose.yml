@@ -7,9 +7,18 @@
 #                                             # modo desarrollo (hot reload)
 #
 #  Servicios:
-#    Infra:       mongo, redis, meilisearch, loki, grafana, asynqmon
+#    Infra:       mongo, redis, meilisearch, hyperdx-local, asynqmon
 #    Backends:    glamour-api (6010), glamour-pos (6001)
 #    Frontends:   storefront (3000), admin-panel (3001), pos-frontend (3002)
+#
+#  Observabilidad:
+#    hyperdx-local:2-beta trae todo en uno (ClickHouse + OTel collector + UI).
+#      UI             → http://localhost:8080
+#      OTLP HTTP      → http://localhost:4318 (cliente OTel del backend)
+#      OTLP gRPC      → http://localhost:4317
+#      ClickHouse     → http://localhost:8123
+#    Los backends Go exportan logs/traces via OTLP usando el paquete
+#    `pkg/observability/otel.go` (ver .env.example para OTEL_*).
 #
 #  Authentik (IdP OIDC) se levanta aparte:
 #    cd auth-poc && docker compose up -d
@@ -77,52 +86,35 @@ services:
       timeout: 5s
       retries: 5
 
-  loki:
-    image: grafana/loki:3.5.0
-    container_name: glamour-loki
+  hyperdx-local:
+    image: docker.hyperdx.io/hyperdx/hyperdx-local:2-beta
+    container_name: glamour-hyperdx
     restart: unless-stopped
+    # DNS explícito para que el entry script pueda descargar `concurrently`
+    # via `npx` (la imagen no lo trae preinstalado).
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     ports:
-      - "3100:3100"
-    command: -config.file=/etc/loki/local-config.yaml
+      - "8080:8080"   # UI
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8123:8123"   # ClickHouse HTTP
     volumes:
-      - loki_data:/loki
-      - ./glamour-go/deploy/loki/local-config.yaml:/etc/loki/local-config.yaml:ro
+      - hyperdx_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ready || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080 > /dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10
-
-  grafana:
-    image: grafana/grafana:11.4.0
-    container_name: glamour-grafana
-    restart: unless-stopped
-    ports:
-      - "3050:3000"
-    environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-glamour}
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_ANALYTICS_REPORTING_ENABLED: "false"
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./glamour-go/deploy/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./glamour-go/deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    depends_on:
-      loki:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
+      start_period: 30s
 
   asynqmon:
     image: hibiken/asynqmon:latest
     container_name: glamour-asynqmon
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "8081:8080"
     command: ["--redis-addr=redis:6379"]
     depends_on:
       redis:
@@ -167,7 +159,9 @@ services:
       - MONGODB_URI=mongodb://mongo:27017/glamour
       - REDIS_URL=redis://redis:6379
       - MEILI_HOST=http://meilisearch:7700
-      - LOKI_URL=http://loki:3100
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://hyperdx-local:4318
+      - OTEL_SERVICE_NAME=glamour-api
+      - OTEL_DEPLOYMENT_ENVIRONMENT=development
       - WOMPI_BASE_URL=http://wompi-mock:3101
       - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout?
       - OIDC_ISSUER=http://localhost:9000/
@@ -186,7 +180,7 @@ services:
         condition: service_healthy
       meilisearch:
         condition: service_healthy
-      loki:
+      hyperdx-local:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6010/health || exit 1"]
@@ -213,7 +207,9 @@ services:
       - MONGODB_URI=mongodb://mongo:27017/glamour
       - REDIS_URL=redis://redis:6379
       - MEILI_HOST=http://meilisearch:7700
-      - LOKI_URL=http://loki:3100
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://hyperdx-local:4318
+      - OTEL_SERVICE_NAME=glamour-pos
+      - OTEL_DEPLOYMENT_ENVIRONMENT=development
       - WOMPI_BASE_URL=http://wompi-mock:3101
       - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout?
       - OIDC_ISSUER=http://localhost:9000/
@@ -298,6 +294,5 @@ volumes:
   mongo_data:
   redis_data:
   meili_data:
-  loki_data:
-  grafana_data:
+  hyperdx_data:
   
