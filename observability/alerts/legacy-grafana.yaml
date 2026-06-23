@@ -1,0 +1,123 @@
+# Alertas Grafana originales traducidas a HyperDX search syntax.
+# Self-hosted v2-beta tiene un bug en POST /saved-search (500) que
+# bloquea la creación programática. Usar este archivo como referencia
+# para crear las alertas manualmente en el UI:
+#   1. Settings → Webhooks → crear un canal (Slack/email/webhook)
+#   2. Saved Searches → New → pegar el `where` y guardar
+#   3. Alerts → New → source=saved_search, threshold=umbral,
+#      threshold_type=above, interval=cada N minutos, channel=webhook
+#
+# Cada bloque `id:` corresponde a un alert de glamour-go/deploy/grafana/
+# provisioning/alerting/rules.yaml. El campo `where` es la query
+# traducida (LogQL → HyperDX search). El threshold es una estimación
+# conservadora del rate; ajustar según el flujo real.
+
+- id: high-error-rate
+  title: High error rate
+  source: saved_search
+  where: "service:glamour-api level:error"
+  threshold: 60.0
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: critical
+
+- id: api-latency-high
+  title: API p95 latency high
+  source: saved_search
+  where: "service:glamour-api"
+  threshold: 1.5
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: warning
+
+- id: pos-api-5xx
+  title: POS API 5xx error rate
+  source: saved_search
+  where: "service:glamour-pos status:/"5../"
+  threshold: 60.0
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: critical
+
+- id: auth-failures-spike
+  title: Auth failures spike
+  source: saved_search
+  where: "service:/"glamour-(api|pos)/ status:/"401|403/"
+  threshold: 60.0
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: warning
+
+- id: slow-route
+  title: Slow route (p99 > 3s)
+  source: saved_search
+  where: "service:/"glamour-(api|pos)/"
+  threshold: 3.0
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: warning
+
+- id: payment-failed-spike
+  title: Payment failures spike
+  source: saved_search
+  where: "service:storefront-events"
+  threshold: 60.0
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: critical
+
+- id: order-drop
+  title: Order completion drop
+  source: saved_search
+  where: "service:storefront-events"
+  threshold: 60.0
+  thresholdType: above
+  interval: 30m
+  channel: webhook
+  severity: critical
+
+- id: cart-abandonment-high
+  title: Cart abandonment spike
+  source: saved_search
+  where: "service:storefront-events"
+  threshold: 1
+  thresholdType: above
+  interval: 1h
+  channel: webhook
+  severity: warning
+
+- id: loki-sink-down
+  title: Loki sink circuit open
+  source: saved_search
+  where: "service:/"glamour-(api|pos)/"
+  threshold: 1
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: critical
+
+- id: pii-card-redaction-spike
+  title: Card redaction spike
+  source: saved_search
+  where: "service:/".+/"
+  threshold: 1
+  thresholdType: above
+  interval: 1h
+  channel: webhook
+  severity: critical
+
+- id: pii-redaction-burst
+  title: PII redaction burst
+  source: saved_search
+  where: "service:/".+/"
+  threshold: 60.0
+  thresholdType: above
+  interval: 5m
+  channel: webhook
+  severity: warning
