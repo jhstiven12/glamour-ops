@@ -167,6 +167,7 @@ services:
       - MEILI_HOST=http://meilisearch:7700
       - LOKI_URL=http://loki:3100
       - WOMPI_BASE_URL=http://wompi-mock:3101
+      - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout?
       - OIDC_ISSUER=http://host.docker.internal:9000/
       - OIDC_JWKS_URL=http://host.docker.internal:9000/application/o/glamour-api/jwks/
       - S2S_TOKEN_URL=http://host.docker.internal:9000/application/o/token/
@@ -210,6 +211,7 @@ services:
       - MEILI_HOST=http://meilisearch:7700
       - LOKI_URL=http://loki:3100
       - WOMPI_BASE_URL=http://wompi-mock:3101
+      - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout?
       - OIDC_ISSUER=http://host.docker.internal:9000/
       - OIDC_JWKS_URL=http://host.docker.internal:9000/application/o/glamour-pos/jwks/
       - S2S_TOKEN_URL=http://host.docker.internal:9000/application/o/token/
