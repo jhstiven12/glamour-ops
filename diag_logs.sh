@@ -3,13 +3,12 @@
 #  diag_logs.sh — diagnóstico rápido del pipeline de logs
 #
 #  Comprueba:
-#   1. Loki y Grafana están corriendo
-#   2. El sink de cada backend Go está habilitado
-#   3. El middleware de Observability está instalado (busca "loki sink enabled")
-#   4. Los procesos de backend están vivos
-#   5. Conteos en vivo por servicio (5 min)
-#   6. Genera tráfico de prueba si --traffic
-#   7. Imprime las URLs de los dashboards
+#    1. HyperDX + ClickHouse + OTel collector están corriendo
+#    2. Los backends Go están exportando vía OTLP
+#    3. Los logs llegan a ClickHouse (conteos por servicio en los
+#       últimos 5 min)
+#    4. Genera tráfico de prueba si --traffic
+#    5. Imprime las URLs de la UI y los endpoints de debugging
 #
 #  Uso:
 #    ./diag_logs.sh            # solo diagnóstico
@@ -20,12 +19,10 @@ set -uo pipefail
 C_RED='\033[38;5;196m'; C_GREEN='\033[38;5;46m'; C_YELLOW='\033[38;5;226m'
 C_CYAN='\033[38;5;51m'; C_GRAY='\033[38;5;240m'; B='\033[1m'; N='\033[0m'
 
-PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG_DIR="${PROJECT_DIR}/logs"
-PID_DIR="${PROJECT_DIR}/.pids"
-LOKI_URL="${LOKI_URL:-http://localhost:3100}"
-GRAFANA_URL="${GRAFANA_URL:-http://localhost:3050}"
-START_SCRIPT="${PROJECT_DIR}/ops/start.sh"
+HYPERDX_URL="${HYPERDX_URL:-http://localhost:8080}"
+HYPERDX_API="${HYPERDX_API:-http://localhost:8000}"
+CLICKHOUSE_URL="${CLICKHOUSE_URL:-http://localhost:8123}"
+OTEL_INGEST="${OTEL_INGEST:-http://localhost:4318}"
 
 ok()   { echo -e "${C_GREEN}  ✓${N} $*"; }
 fail() { echo -e "${C_RED}  ✗${N} $*"; }
@@ -33,74 +30,59 @@ warn() { echo -e "${C_YELLOW}  !${N} $*"; }
 info() { echo -e "${C_GRAY}  ·${N} $*"; }
 
 echo ""
-echo -e "${B}GLAMOUR — Diagnóstico de logs${N}"
-echo -e "${C_GRAY}  Loki:    ${LOKI_URL}${N}"
-echo -e "${C_GRAY}  Grafana: ${GRAFANA_URL}${N}"
+echo -e "${B}GLAMOUR — Diagnóstico de logs (HyperDX + OTel)${N}"
+echo -e "${C_GRAY}  HyperDX UI:    ${HYPERDX_URL}${N}"
+echo -e "${C_GRAY}  HyperDX API:   ${HYPERDX_API}${N}"
+echo -e "${C_GRAY}  ClickHouse:    ${CLICKHOUSE_URL}${N}"
+echo -e "${C_GRAY}  OTel ingest:   ${OTEL_INGEST}${N}"
 echo ""
 
 # 1. Contenedores
-echo -e "${B}1. Contenedores Docker${N}"
-for c in glamour-loki glamour-grafana; do
+echo -e "${B}1. Contenedores de observabilidad${N}"
+for c in glamour-hyperdx; do
   if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${c}$"; then
-    ok "$c corriendo"
+    status=$(docker ps --format '{{.Status}}' --filter "name=^${c}$")
+    ok "$c ($status)"
   else
     fail "$c NO corriendo"
   fi
 done
 echo ""
 
-# 2. Servicios del orquestador
-echo -e "${B}2. Servicios del orquestador${N}"
-for s in backend pos-backend storefront admin-panel pos-frontend; do
-  pid_file="${PID_DIR}/${s}.pid"
-  pid=$(cat "$pid_file" 2>/dev/null)
-  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-    ok "$s (PID $pid)"
-  else
-    fail "$s (no PID file o proceso muerto)"
-  fi
-done
+# 2. OTLP endpoint
+echo -e "${B}2. OpenTelemetry collector${N}"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "${OTEL_INGEST}/v1/logs" 2>&1 || echo 000)
+if [[ "$code" == "405" || "$code" == "415" || "$code" == "400" ]]; then
+  ok "OTLP HTTP en :4318 responde (cualquier 4xx confirma que el endpoint está vivo)"
+else
+  fail "OTLP collector no responde (HTTP $code)"
+fi
 echo ""
 
-# 3. Sink habilitado en cada backend
-echo -e "${B}3. Loki sink habilitado en cada backend${N}"
-for s in backend pos-backend; do
-  log_file="${LOG_DIR}/${s}.log"
-  if [[ -f "$log_file" ]]; then
-    if grep -q "loki sink enabled" "$log_file"; then
-      ok "${s}: sink enabled"
-    elif grep -q "loki sink disabled" "$log_file"; then
-      fail "${s}: sink DISABLED (LOKI_URL vacía en .env)"
-    else
-      warn "${s}: no se encontro 'loki sink' en boot (binario desactualizado?)"
-    fi
-  else
-    warn "${s}: no hay log file"
-  fi
-done
+# 3. ClickHouse directo
+echo -e "${B}3. ClickHouse${N}"
+count=$(curl -s "${CLICKHOUSE_URL}/" --data "SELECT count() FROM otel_logs" 2>/dev/null)
+if [[ -n "$count" && "$count" != "0" ]]; then
+  ok "ClickHouse: $count logs totales en otel_logs"
+else
+  warn "ClickHouse: 0 logs (normal en stack recién levantado)"
+fi
 echo ""
 
-# 4. Conteos en vivo
-echo -e "${B}4. Conteos en vivo (últimos 5 min)${N}"
+# 4. Conteos por servicio (últimos 5 min)
+echo -e "${B}4. Logs por servicio (últimos 5 min)${N}"
 NOW=$(date +%s); START=$((NOW-300))
-for svc in glamour-api glamour-pos storefront-next admin-panel pos-frontend orchestrator; do
-  url="{\"query\":\"{service=\\\"${svc}\\\"}\",\"start\":\"${START}\",\"end\":\"${NOW}\",\"limit\":1}"
-  count=$(curl -s -G "${LOKI_URL}/loki/api/v1/query_range" \
-    --data-urlencode "query={service=\"${svc}\"}" \
-    --data-urlencode "start=${START}" \
-    --data-urlencode "end=${NOW}" 2>/dev/null | python3 -c "
-import json,sys
-try:
-  d=json.load(sys.stdin); r=d.get('data',{}).get('result',[])
-  print(sum(len(x.get('values',[])) for x in r))
-except: print(0)
-" 2>/dev/null)
-  if [[ "$count" -gt 0 ]]; then
-    ok "${svc}: ${count} logs"
-  elif [[ "$svc" == "storefront-next" || "$svc" == "admin-panel" || "$svc" == "pos-frontend" || "$svc" == "orchestrator" ]]; then
-    info "${svc}: ${count} logs (esperado si no hay trafico del browser)"
+for svc in glamour-api glamour-pos; do
+  c=$(curl -s "${CLICKHOUSE_URL}/" --data "
+    SELECT count()
+    FROM otel_logs
+    WHERE ServiceName = '${svc}'
+      AND Timestamp >= toDateTime(${START})
+  " 2>/dev/null)
+  if [[ -n "$c" && "$c" -gt 0 ]] 2>/dev/null; then
+    ok "${svc}: ${c} logs"
   else
-    fail "${svc}: ${count} logs — backend no esta emitiendo!"
+    fail "${svc}: ${c} logs — backend no está emitiendo!"
   fi
 done
 echo ""
@@ -113,27 +95,23 @@ if [[ "${1:-}" == "--traffic" ]]; then
     curl -sf "http://localhost:6001/api/v1/products?limit=1" -o /dev/null && ok "GET /api/v1/products (6001)" || fail "GET 6001"
     curl -sf "http://localhost:6010/health" -o /dev/null && ok "GET /health (6010)" || true
   done
-  sleep 4
+  sleep 5
   echo ""
 fi
 
-# 6. Dashboards
-echo -e "${B}6. Dashboards Grafana${N}"
-ok "Command Center:  ${GRAFANA_URL}/d/glamour-command-center"
-ok "Live Logs:       ${GRAFANA_URL}/d/glamour-logs"
-ok "Requests:        ${GRAFANA_URL}/d/glamour-requests"
-ok "Errors:          ${GRAFANA_URL}/d/glamour-errors"
-ok "Services:        ${GRAFANA_URL}/d/glamour-services"
-ok "Business KPIs:   ${GRAFANA_URL}/d/glamour-business"
-ok "PII Audit:       ${GRAFANA_URL}/d/glamour-pii"
-ok "Sink Health:     ${GRAFANA_URL}/d/glamour-sink"
-ok "Funnel:          ${GRAFANA_URL}/d/glamour-funnel"
+# 6. URLs
+echo -e "${B}6. UI + endpoints útiles${N}"
+ok "HyperDX UI:        ${HYPERDX_URL}/"
+ok "HyperDX Search:    ${HYPERDX_URL}/search"
+ok "HyperDX Dashboards: ${HYPERDX_URL}/dashboards"
+ok "ClickHouse:        ${CLICKHOUSE_URL}/ (SELECT sobre otel_logs)"
+ok "OTLP HTTP ingest:  ${OTEL_INGEST}/v1/logs"
 echo ""
 
 # 7. Resumen
-echo -e "${B}¿Algo fallo?${N}"
-echo -e "  1. Si el sink esta disabled: verifica ${PROJECT_DIR}/glamour-go/.env (LOKI_URL)"
-echo -e "  2. Si el binario esta desactualizado: cd ${PROJECT_DIR}/glamour-go && go build -o bin/glamour-{api,pos} ./cmd/{api,pos}"
-echo -e "  3. Si un servicio no arranca: ./start.sh restart"
-echo -e "  4. Si no ves logs en Grafana: abre el dashboard 'Live Logs' y verifica el time range (1h)"
+echo -e "${B}¿Algo falló?${N}"
+echo -e "  1. Si el sink está disabled: verifica OTEL_EXPORTER_OTLP_ENDPOINT en glamour-go/.env"
+echo -e "  2. Si no ves logs: abre ${HYPERDX_URL}/search y verifica time range (1h)"
+echo -e "  3. Si los backends no arrancan: ./start.sh restart"
+echo -e "  4. Para queries SQL directas: curl '${CLICKHOUSE_URL}/' --data 'SELECT count() FROM otel_logs'"
 echo ""
