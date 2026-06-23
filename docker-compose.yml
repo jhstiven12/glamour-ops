@@ -240,6 +240,8 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=production
+      - API_URL=http://glamour-api:6010/api/v1
+      - IMAGE_HOST=http://glamour-api:6010
       - NEXT_PUBLIC_IMAGE_HOST=http://localhost:6010
       - NEXT_PUBLIC_API_URL=http://localhost:6010/api/v1
     depends_on:
