@@ -6,6 +6,13 @@ from bson import ObjectId
 from datetime import datetime
 import time
 
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.import_vtex_all")
+install_print_shim(log)
 # MongoDB Setup
 client = MongoClient("mongodb://localhost:27017/glamour")
 db = client.glamour

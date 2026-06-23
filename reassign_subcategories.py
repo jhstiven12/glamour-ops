@@ -2,6 +2,13 @@ import re
 import pymongo
 from collections import Counter
 
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.reassign_subcategories")
+install_print_shim(log)
 client = pymongo.MongoClient('mongodb://localhost:27017/glamour')
 db = client.glamour
 

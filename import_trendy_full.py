@@ -1,10 +1,27 @@
 import json
 import re
 import time
+from html import unescape
 from playwright.sync_api import sync_playwright
 from pymongo import MongoClient
 from bson import ObjectId
 from datetime import datetime
+
+
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.import_trendy_full")
+install_print_shim(log)
+def strip_html(html):
+    if not html:
+        return ""
+    s = re.sub(r"<[^>]+>", " ", html)
+    s = unescape(s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
 
 # MongoDB Setup
 client = MongoClient("mongodb://localhost:27017/glamour")
@@ -44,8 +61,8 @@ def parse_product_from_state(state):
     product_code = ref_match.group(1) if ref_match else prod.get('productReference', 'UNKNOWN')
     
     name = full_name.split(' Ref ')[0].strip()
-    description = prod.get('description', '')
-    
+    description = strip_html(prod.get('description', ''))
+
     images = []
     for k, v in state.items():
         if k.startswith('Image:'):

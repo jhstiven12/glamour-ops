@@ -3,6 +3,13 @@ import pymongo
 from bson import ObjectId
 from collections import defaultdict
 
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.unify_bloomshell")
+install_print_shim(log)
 client = pymongo.MongoClient('mongodb://localhost:27017/glamour')
 db = client.glamour
 

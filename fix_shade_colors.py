@@ -4,6 +4,13 @@ from pymongo import MongoClient
 from bson import ObjectId
 from collections import Counter
 
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.fix_shade_colors")
+install_print_shim(log)
 MONGO_URI = "mongodb://localhost:27017/glamour"
 client = MongoClient(MONGO_URI)
 db = client.glamour

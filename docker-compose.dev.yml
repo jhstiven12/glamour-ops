@@ -1,0 +1,74 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  GLAMOUR — Docker Compose override para DESARROLLO (hot reload)
+#
+#  Uso:
+#    docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#  o vía start.sh:
+#    ./start.sh dev
+#
+#  Cambios:
+#    - Backends Go: monta código fuente, usa air/go run con live rebuild
+#    - Frontends: monta src + node_modules anon, Vite/Next en modo dev
+#    - Sin build de producción — todo se ejecuta desde fuente
+# ═══════════════════════════════════════════════════════════════════════════
+
+services:
+  glamour-api:
+    build:
+      target: builder
+    volumes:
+      - ./glamour-go:/app
+      - go_mod_cache:/go/pkg/mod
+    environment:
+      - ENV=development
+      - LOG_LEVEL=debug
+    command: ["go", "run", "./cmd/api"]
+
+  glamour-pos:
+    build:
+      target: builder
+    volumes:
+      - ./glamour-go:/app
+      - go_mod_cache:/go/pkg/mod
+    environment:
+      - ENV=development
+      - LOG_LEVEL=debug
+    command: ["go", "run", "./cmd/pos"]
+
+  storefront:
+    build:
+      target: builder
+    volumes:
+      - ./storefront-next:/app
+      - frontend_node_modules:/app/node_modules
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://localhost:6010/api/v1
+      - NEXT_PUBLIC_IMAGE_HOST=http://localhost:6010
+    command: ["npm", "run", "dev", "--", "--port", "3000", "--hostname", "0.0.0.0"]
+
+  admin-panel:
+    build:
+      target: builder
+    volumes:
+      - ./admin-panel:/app
+      - admin_node_modules:/app/node_modules
+    environment:
+      - NODE_ENV=development
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "3001"]
+
+  pos-frontend:
+    build:
+      target: builder
+    volumes:
+      - ./pos-frontend:/app
+      - pos_node_modules:/app/node_modules
+    environment:
+      - NODE_ENV=development
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "3002"]
+
+volumes:
+  go_mod_cache:
+  frontend_node_modules:
+  admin_node_modules:
+  pos_node_modules:

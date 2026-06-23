@@ -11,6 +11,9 @@ from bson import ObjectId
 from datetime import datetime
 from html import unescape
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from logger import setup_logger, log_progress, section
+
 MONGO_URI = "mongodb://localhost:27017/glamour"
 SHOPIFY_BASE = "https://ateneaprofesional.com"
 UPLOADS_DIR = "/home/johanhome/Documents/GLAMOUR/.archived-node/backend/uploads"
@@ -27,11 +30,14 @@ db = client.glamour
 
 CAT_BY_SLUG = {}
 
+log = setup_logger("ops.import.atenea", brand=BRAND_SLUG)
+
 
 def load_categories():
     for c in db.categories.find({}, {"slug": 1}):
         CAT_BY_SLUG[c["slug"]] = c["_id"]
     if DEFAULT_SLUG not in CAT_BY_SLUG:
+        log.error("categories.missing_default", expected=DEFAULT_SLUG)
         raise SystemExit(f"Falta la categoria por defecto '{DEFAULT_SLUG}' en la DB")
 
 
@@ -119,7 +125,7 @@ def ensure_brand():
         "createdAt": datetime.utcnow(),
         "updatedAt": datetime.utcnow(),
     })
-    print(f"   Marca creada: {BRAND_NAME} ({res.inserted_id})")
+    log.info("brand.created", name=BRAND_NAME, brand_id=str(res.inserted_id))
     return res.inserted_id
 
 
@@ -128,16 +134,16 @@ def fetch_all_products():
     page = 1
     while True:
         url = f"{SHOPIFY_BASE}/products.json?limit=250&page={page}"
-        print(f"   Fetching {url} ...")
+        log.debug("source.fetch", url=url, page=page)
         resp = requests.get(url, timeout=30)
         if resp.status_code != 200:
-            print(f"   HTTP {resp.status_code} en page {page}, deteniendo.")
+            log.warn("source.http_error", url=url, status=resp.status_code, page=page)
             break
         products = resp.json().get("products", [])
         if not products:
             break
         all_products.extend(products)
-        print(f"   page {page}: {len(products)} productos (total acum: {len(all_products)})")
+        log.info("source.page_fetched", page=page, count=len(products), total=len(all_products))
         if len(products) < 250:
             break
         page += 1
@@ -176,7 +182,7 @@ def download_image(url, apply):
         return local
     except Exception as e:
         _img_cache[url] = url
-        print(f"      [WARN] no se pudo descargar {url}: {e} — hotlink fallback")
+        log.warn("image.download_failed", url=url, err=e)
         return url
 
 
@@ -292,6 +298,9 @@ def main():
     ap.add_argument("--no-images", action="store_true", help="En --apply, omite descarga (mantiene hotlinks)")
     args = ap.parse_args()
 
+    op = "apply" if args.apply else "dry-run"
+    slog = log.with_op(op, no_images=args.no_images)
+
     os.makedirs(UPLOADS_DIR, exist_ok=True)
     load_categories()
     if args.apply:
@@ -300,8 +309,9 @@ def main():
         b = db.brands.find_one({"slug": BRAND_SLUG}, {"_id": 1})
         brand_id = b["_id"] if b else None
 
+    section(slog, f"import.start brand={BRAND_SLUG} op={op}")
     products = fetch_all_products()
-    print(f"\nTotal productos obtenidos: {len(products)}")
+    slog.info("source.fetched_total", count=len(products))
 
     docs = []
     default_hits = []
@@ -323,22 +333,24 @@ def main():
         if cslug == DEFAULT_SLUG:
             default_hits.append((p.get("title"), p.get("tags")))
 
-    print(f"\n=== RESUMEN {'(DRY-RUN)' if not args.apply else '(APPLY)'} ===")
-    print(f"Productos: {len(docs)} | Tonos(shades): {total_shades} | Imágenes a traer: {total_imgs}")
-    print(f"Imágenes únicas: {len(_img_cache)}")
-    print("\nDistribución por categoría:")
-    for s, n in sorted(cat_dist.items(), key=lambda x: -x[1]):
-        print(f"   {slug_name(s):28s} {n:4d}")
-    print(f"\nProductos sin mapeo (-> Maquillaje por defecto): {len(default_hits)}")
-    for t, tg in default_hits[:40]:
-        print(f"   - {t}  | tags={tg}")
+    slog.info("summary.preview",
+              op=op,
+              products=len(docs),
+              shades=total_shades,
+              images_to_fetch=total_imgs,
+              unique_image_urls=len(_img_cache))
+    slog.info("summary.category_distribution",
+              distribution={slug_name(s) or "default": n for s, n in cat_dist.items()})
+    slog.info("summary.unmapped",
+              count=len(default_hits),
+              sample=[{"title": t, "tags": tg} for t, tg in default_hits[:40]])
 
     if not args.apply:
-        print("\n[Dry-run] No se escribió nada en la DB ni se descargaron imágenes.")
-        print("Ejecuta con --apply para importar.")
+        slog.info("dry_run.complete",
+                  hint="Re-run with --apply to persist products and download images.")
         return
 
-    print(f"\n>>> Aplicando: upsert en db.products + descarga de imágenes...")
+    section(slog, "import.apply")
     do_images = not args.no_images
     new_n, upd_n, img_ok, img_fail = 0, 0, 0, 0
 
@@ -347,7 +359,7 @@ def main():
         for _, _, iu in docs:
             all_urls.extend(iu)
         all_urls = list(dict.fromkeys(all_urls))
-        print(f"   Descargando {len(all_urls)} imágenes únicas con 8 workers...")
+        slog.info("images.download.start", unique=len(all_urls), workers=8)
         with ThreadPoolExecutor(max_workers=8) as ex:
             futs = {ex.submit(download_image, u, True): u for u in all_urls}
             done = 0
@@ -358,9 +370,8 @@ def main():
                 else:
                     img_fail += 1
                 done += 1
-                if done % 100 == 0:
-                    print(f"      {done}/{len(all_urls)}...")
-        print(f"   Imágenes: {img_ok} descargadas, {img_fail} fallback hotlink")
+                log_progress(slog, done, len(all_urls), label="images", every=100)
+        slog.info("images.download.done", ok=img_ok, fallback=img_fail)
 
     for p, doc, image_urls in docs:
         if do_images:
@@ -390,9 +401,12 @@ def main():
             db.products.insert_one(doc)
             new_n += 1
 
-    print(f"\n=== LISTO ===")
-    print(f"Nuevos: {new_n} | Actualizados: {upd_n} | Total: {new_n + upd_n}")
-    print(f"Marca: {BRAND_NAME} ({brand_id})")
+    slog.info("import.done",
+              new=new_n,
+              updated=upd_n,
+              total=new_n + upd_n,
+              brand=BRAND_NAME,
+              brand_id=str(brand_id) if brand_id else None)
 
 
 if __name__ == "__main__":

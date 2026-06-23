@@ -9,3 +9,5 @@ __pycache__/
 scraped_*.json
 trendy_*.json
 trendy_*.xlsx
+.pids/
+.vite/

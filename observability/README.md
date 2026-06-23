@@ -39,6 +39,11 @@ base se provisionan vía `deploy/grafana/provisioning/alerting/rules.yaml`.
 |---|---|---|
 | **Glamour — Errors & Latency** | `glamour-errors` | p95/p99 por route, rate por status, errors/min, drill-down a logs |
 | **Glamour — Conversion Funnel** | `glamour-funnel` | Funnel completo, conversion rate, cart abandonment, revenue, top productos |
+| **Glamour — Requests & Status Codes** | `glamour-requests` | Total RPS, 4xx/5xx rate, error ratio, requests por status class, top 20 rutas, p50/p95/p99 latency por servicio |
+| **Glamour — Services Overview** | `glamour-services` | Throughput, latencia, errores y bytes por servicio. Distribución por env y release |
+| **Glamour — Business KPIs** | `glamour-business` | Funnel completo, view→cart→checkout→paid conversion rates, payment events, top sources/UTMs |
+| **Glamour — Loki Sink Health** | `glamour-sink` | Aperturas/cierres del circuit breaker, scheduled flush failures, sink events timeline |
+| **Glamour — PII Redaction Audit** | `glamour-pii` | Conteo de redactions por kind (email/card/key), top routes, audit log no-PII |
 
 ## Alertas incluidas
 
@@ -46,9 +51,15 @@ base se provisionan vía `deploy/grafana/provisioning/alerting/rules.yaml`.
 |---|---|---|
 | `high-error-rate` | critical | >5 errors/min del API por 5 min |
 | `api-latency-high` | warning | p95 >1.5s por 5 min |
+| `pos-api-5xx` | critical | >2 errors/min del POS backend por 5 min (bloquea ventas) |
+| `auth-failures-spike` | warning | >30 401/403/min del API/POS por 5 min (bad OIDC config o credential stuffing) |
+| `slow-route` | warning | Top-5 rutas con p99 >3s por 10 min |
 | `payment-failed-spike` | critical | >5 payment_failed/min por 2 min |
 | `order-drop` | critical | payment_completed <50% del baseline 4h por 30 min |
 | `cart-abandonment-high` | warning | >80% abandonment por 1h |
+| `loki-sink-down` | critical | ≥2 "loki: circuit opened" en 5 min — el sink está perdiendo logs |
+| `pii-card-redaction-spike` | critical | Cualquier redaction de tarjeta en 1h — alguien está logueando PANs |
+| `pii-redaction-burst` | warning | >200 redactions/min por 5 min — probable test o script con PII |
 
 Las alertas van al contact point `devnull` (no-op). En prod, configurar
 Slack/PagerDuty/email vía Grafana UI → Alerting → Contact points.
@@ -164,6 +175,48 @@ curl -sS -G "http://localhost:3100/loki/api/v1/query_range" \
 }
 ```
 
+## Logging en scripts Python (ops/import_*.py)
+
+Los scripts de `ops/` adoptan un logger JSON canónico (`ops/logger.py`)
+que mirror el contrato del backend Go:
+
+- **Niveles**: `debug`, `info`, `warn`, `error`.
+- **Timestamp**: ISO 8601 con milisegundos en UTC (`_timestamp`).
+- **PII redactada por defecto**: emails, tarjetas, y keys sensibles
+  (password/token/cookie/secret/api_key/etc.) — mismo regex que el
+  backend, mismo flag de "defense in depth".
+- **Pretty en TTY** (con colores ANSI por nivel), **JSON line en pipe**
+  (capturable por `start.sh logs ops` o cualquier collector).
+- **`run_id`** UUID v4 corto en cada entry para correlacionar una
+  ejecución completa del script.
+- **`shim de print`**: cualquier `print()` existente se enruta al
+  logger sin tocar el código (`install_print_shim(log)`). Los scripts
+  pueden ir migrando `print` → `log.info`/`log.warn` gradualmente.
+
+Uso canónico:
+
+```python
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from logger import setup_logger, install_print_shim
+
+log = setup_logger("ops.import.atenea", brand="atenea-profesional", run_id=True)
+install_print_shim(log)
+
+log.info("import.start", products=120, source="ateneaprofesional.com")
+log.warn("rate.limited", retry_in_ms=250)
+log.error("import.product_failed", err=e, slug=slug)
+```
+
+Salida (pipe / TTY-redirigido):
+
+```json
+{"_timestamp":"2026-06-22T23:09:13.006Z","level":"info","service":"ops.import.atenea","message":"import.start","brand":"atenea-profesional","run_id":"c53dbe4f","script":"import_atenea.py","products":120,"source":"ateneaprofesional.com"}
+```
+
+Para forzar JSON en TTY: `LOG_FORCE_JSON=1 python3 import_*.py`. Para
+bajar el nivel: `LOG_LEVEL=DEBUG python3 import_*.py`.
+
 ## Política de PII (defense in depth)
 
 **Cliente** (futuro, Fase 2 en `storefront-next/src/lib/logger.js`):
@@ -176,6 +229,10 @@ curl -sS -G "http://localhost:3100/loki/api/v1/query_range" \
 - Aplica los mismos regex de PII sobre el payload recibido (defense in depth)
 - `user_id` raw → reemplazado por `user_id_hash = sha256(user_id + ":" + TELEMETRY_SALT)` antes de ingestar a Loki
 - El `TELEMETRY_SALT` nunca sale del backend (no se expone en el bundle del cliente)
+- Cada entry que sufre redaction lleva adjunto el conteo por kind
+  (`pii_redactions`, `pii_email_matches`, `pii_card_matches`,
+  `pii_key_matches`, `pii_redaction_kinds`) para que el dashboard
+  `glamour-pii` pueda alertar sobre spikes (firma de bug o ataque).
 
 ## Política de retención
 

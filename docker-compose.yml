@@ -1,0 +1,273 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  GLAMOUR — Docker Compose unificado
+#
+#  Levanta TODO el stack con un solo comando:
+#    docker compose up -d                      # modo producción (build)
+#    docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#                                             # modo desarrollo (hot reload)
+#
+#  Servicios:
+#    Infra:       mongo, redis, meilisearch, loki, grafana, asynqmon
+#    Backends:    glamour-api (6010), glamour-pos (6001)
+#    Frontends:   storefront (3000), admin-panel (3001), pos-frontend (3002)
+#
+#  Authentik (IdP OIDC) se levanta aparte:
+#    cd auth-poc && docker compose up -d
+#
+#  Variables de entorno: ./glamour-go/.env (autoload por env_file)
+# ═══════════════════════════════════════════════════════════════════════════
+
+services:
+  # ── Infraestructura ──────────────────────────────────────────────────────
+
+  mongo:
+    image: mongo:7
+    container_name: glamour-mongo
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongo-init:
+    image: mongo:7
+    container_name: glamour-mongo-init
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["bash", "-c", "for i in $(seq 1 30); do mongosh --host mongo --quiet --eval 'rs.status().ok' 2>/dev/null && exit 0; mongosh --host mongo --quiet --eval 'rs.initiate({_id:\"rs0\", members:[{_id:0, host:\"mongo:27017\"}]})' 2>/dev/null && exit 0; sleep 2; done; exit 1"]
+
+  redis:
+    image: redis:7-alpine
+    container_name: glamour-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.15
+    container_name: glamour-meili
+    restart: unless-stopped
+    ports:
+      - "7700:7700"
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-2c757b01dba8c2dd4c22cb30967f7931722b10895dc68b76}
+      MEILI_ENV: ${MEILI_ENV:-development}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meili_data:/meili_data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  loki:
+    image: grafana/loki:3.5.0
+    container_name: glamour-loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki_data:/loki
+      - ./glamour-go/deploy/loki/local-config.yaml:/etc/loki/local-config.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: glamour-grafana
+    restart: unless-stopped
+    ports:
+      - "3050:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-glamour}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./glamour-go/deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./glamour-go/deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  asynqmon:
+    image: hibiken/asynqmon:latest
+    container_name: glamour-asynqmon
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    command: ["--redis-addr=redis:6379"]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ── Backends Go ──────────────────────────────────────────────────────────
+
+  glamour-api:
+    build:
+      context: ./glamour-go
+      dockerfile: Dockerfile
+    image: glamour-api:latest
+    container_name: glamour-api
+    restart: unless-stopped
+    ports:
+      - "6010:6010"
+    env_file:
+      - ./glamour-go/.env
+    environment:
+      - PORT=6010
+      - MONGODB_URI=mongodb://mongo:27017/glamour
+      - REDIS_URL=redis://redis:6379
+      - MEILI_HOST=http://meilisearch:7700
+      - LOKI_URL=http://loki:3100
+      - OIDC_ISSUER=http://host.docker.internal:9000/
+      - OIDC_JWKS_URL=http://host.docker.internal:9000/application/o/glamour-api/jwks/
+      - S2S_TOKEN_URL=http://host.docker.internal:9000/application/o/token/
+      - ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
+      - FRONTEND_URL=http://localhost:3000
+      - MAIN_API_URL=http://localhost:6010/api/v1
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6010/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  glamour-pos:
+    build:
+      context: ./glamour-go
+      dockerfile: Dockerfile
+    image: glamour-pos:latest
+    container_name: glamour-pos
+    restart: unless-stopped
+    ports:
+      - "6001:6001"
+    env_file:
+      - ./glamour-go/.env
+    environment:
+      - PORT=6001
+      - POS_PORT=6001
+      - MONGODB_URI=mongodb://mongo:27017/glamour
+      - REDIS_URL=redis://redis:6379
+      - MEILI_HOST=http://meilisearch:7700
+      - LOKI_URL=http://loki:3100
+      - OIDC_ISSUER=http://host.docker.internal:9000/
+      - OIDC_JWKS_URL=http://host.docker.internal:9000/application/o/glamour-pos/jwks/
+      - S2S_TOKEN_URL=http://host.docker.internal:9000/application/o/token/
+      - ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
+      - MAIN_API_URL=http://glamour-api:6010/api/v1
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      glamour-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    command: ["/app/glamour-pos"]
+
+  # ── Frontends ────────────────────────────────────────────────────────────
+
+  storefront:
+    build:
+      context: ./storefront-next
+      dockerfile: Dockerfile
+    container_name: glamour-storefront
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_IMAGE_HOST=http://localhost:6010
+      - NEXT_PUBLIC_API_URL=http://localhost:6010/api/v1
+    depends_on:
+      glamour-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  admin-panel:
+    build:
+      context: ./admin-panel
+      dockerfile: Dockerfile
+    container_name: glamour-admin
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    depends_on:
+      glamour-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  pos-frontend:
+    build:
+      context: ./pos-frontend
+      dockerfile: Dockerfile
+    container_name: glamour-pos-frontend
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    depends_on:
+      glamour-pos:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3002 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mongo_data:
+  redis_data:
+  meili_data:
+  loki_data:
+  grafana_data:
+  uploads_data:

@@ -13,6 +13,13 @@ from bson import ObjectId
 from datetime import datetime
 from html import unescape
 
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.import_elaya")
+install_print_shim(log)
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 MONGO_URI = "mongodb://localhost:27017/glamour"

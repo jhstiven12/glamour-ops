@@ -1,10 +1,27 @@
 import requests
 import json
 import re
+from html import unescape
 from pymongo import MongoClient
 from bson import ObjectId
 from datetime import datetime
 import time
+
+
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.import_bloomshell")
+install_print_shim(log)
+def strip_html(html):
+    if not html:
+        return ""
+    s = re.sub(r"<[^>]+>", " ", html)
+    s = unescape(s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
 
 # MongoDB Setup
 client = MongoClient("mongodb://localhost:27017/glamour")
@@ -83,8 +100,8 @@ def fetch_bloomshell_products():
             price = float(price_str) / 100 if int(p.get('prices', {}).get('currency_minor_unit', 0)) > 0 else float(price_str)
 
             images = [img['src'] for img in p.get('images', [])]
-            description = p.get('description', '')
-            
+            description = strip_html(p.get('description', ''))
+
             glamour_cat_id = get_category_by_name(raw_name)
             
             # Stock

@@ -12,6 +12,13 @@ from bson import ObjectId
 from datetime import datetime
 from html import unescape
 
+
+
+# ── logger JSON canonico ───────────────────────────────────────────────────
+sys.path.insert(0, '/home/johanhome/Documents/GLAMOUR/ops')
+from logger import setup_logger, install_print_shim
+log = setup_logger("ops.import_anikmakeup")
+install_print_shim(log)
 # Silenciar DeprecationWarning de datetime.utcnow() en Py3.12+
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
