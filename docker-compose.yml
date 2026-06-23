@@ -97,6 +97,7 @@ services:
       - 1.1.1.1
     ports:
       - "8080:8080"   # UI
+      - "8000:8000"   # API (HyperDX)
       - "4317:4317"   # OTLP gRPC
       - "4318:4318"   # OTLP HTTP
       - "8123:8123"   # ClickHouse HTTP
