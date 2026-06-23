@@ -130,7 +130,7 @@ services:
 
   wompi-mock:
     build:
-      context: ../glamour-go
+      context: ./glamour-go
       dockerfile: cmd/wompi-mock/Dockerfile
     container_name: glamour-wompi-mock
     restart: unless-stopped
