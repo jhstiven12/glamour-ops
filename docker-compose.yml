@@ -7,7 +7,8 @@
 #                                             # modo desarrollo (hot reload)
 #
 #  Servicios:
-#    Infra:       mongo, redis, meilisearch, hyperdx-local, asynqmon
+#    Infra:       redis, meilisearch, hyperdx-local, asynqmon
+#                 (MongoDB corre nativo en el host vía systemd, NO en Docker)
 #    Backends:    glamour-api (6010), glamour-pos (6001)
 #    Frontends:   storefront (3000), admin-panel (3001), pos-frontend (3002)
 #
@@ -28,30 +29,11 @@
 
 services:
   # ── Infraestructura ──────────────────────────────────────────────────────
-
-  mongo:
-    image: mongo:7
-    container_name: glamour-mongo
-    restart: unless-stopped
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  mongo-init:
-    image: mongo:7
-    container_name: glamour-mongo-init
-    depends_on:
-      mongo:
-        condition: service_healthy
-    restart: "no"
-    entrypoint: ["bash", "-c", "for i in $(seq 1 30); do mongosh --host mongo --quiet --eval 'rs.status().ok' 2>/dev/null && exit 0; mongosh --host mongo --quiet --eval 'rs.initiate({_id:\"rs0\", members:[{_id:0, host:\"mongo:27017\"}]})' 2>/dev/null && exit 0; sleep 2; done; exit 1"]
+  #
+  #  MongoDB NO se conteneriza: corre como servicio nativo de Linux (systemd,
+  #  unit `mongod.service`). Lo gestiona ./start.sh (config + replica set rs0 +
+  #  health). Los backends se conectan vía host.docker.internal:27017.
+  #  Ver ./start.sh (sección "MongoDB nativo") y /etc/mongod.conf.
 
   redis:
     image: redis:7-alpine
@@ -157,7 +139,9 @@ services:
       - ./glamour-go/.env
     environment:
       - PORT=6010
-      - MONGODB_URI=mongodb://mongo:27017/glamour
+      # MongoDB nativo (systemd) en el host. directConnection evita que el
+      # driver intente resolver el host anunciado del replica set (rs0).
+      - MONGODB_URI=mongodb://host.docker.internal:27017/glamour?directConnection=true
       - REDIS_URL=redis://redis:6379
       - MEILI_HOST=http://meilisearch:7700
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://hyperdx-local:4318
@@ -175,8 +159,8 @@ services:
     volumes:
       - ./backend/uploads:/app/uploads
     depends_on:
-      mongo:
-        condition: service_healthy
+      # MongoDB es nativo (systemd); start.sh garantiza que esté listo antes
+      # de levantar el stack, por eso no aparece como dependencia de compose.
       redis:
         condition: service_healthy
       meilisearch:
@@ -205,7 +189,8 @@ services:
     environment:
       - PORT=6001
       - POS_PORT=6001
-      - MONGODB_URI=mongodb://mongo:27017/glamour
+      # MongoDB nativo (systemd) en el host — ver glamour-api.
+      - MONGODB_URI=mongodb://host.docker.internal:27017/glamour?directConnection=true
       - REDIS_URL=redis://redis:6379
       - MEILI_HOST=http://meilisearch:7700
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://hyperdx-local:4318
@@ -219,8 +204,6 @@ services:
       - ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
       - MAIN_API_URL=http://glamour-api:6010/api/v1
     depends_on:
-      mongo:
-        condition: service_healthy
       redis:
         condition: service_healthy
       glamour-api:
@@ -292,7 +275,6 @@ services:
       retries: 10
 
 volumes:
-  mongo_data:
   redis_data:
   meili_data:
   hyperdx_data:

@@ -1,24 +1,32 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — Script de inicio orquestado v3 (Docker Compose)
+#  GLAMOUR — Script de inicio orquestado v4 (Docker Compose + Mongo nativo)
 #
-#  Levanta TODO el stack con docker compose:
-#    mongo, redis, meilisearch, hyperdx, asynqmon,
-#    glamour-api, glamour-pos, storefront, admin-panel, pos-frontend
+#  La BASE DE DATOS (MongoDB) NO se conteneriza: corre como servicio nativo de
+#  Linux gestionado por systemd (`mongod.service`). start.sh la prepara
+#  (config + replica set rs0 + health) y luego levanta el resto del stack con
+#  docker compose:
+#    Nativo (systemd): mongo
+#    Docker:           redis, meilisearch, hyperdx, asynqmon,
+#                      glamour-api, glamour-pos, storefront, admin-panel,
+#                      pos-frontend
+#  Los contenedores acceden a Mongo vía host.docker.internal:27017.
 #
 #  Uso:
 #    ./start.sh                       Inicia todos los servicios (build prod)
 #    ./start.sh dev                   Modo desarrollo (hot reload)
-#    ./start.sh stop                  Detiene todos los servicios
+#    ./start.sh stop                  Detiene el stack Docker (Mongo sigue activo)
 #    ./start.sh restart               Reinicia todo
 #    ./start.sh status                Muestra estado de cada servicio + health
-#    ./start.sh logs                  tail -f de TODOS los servicios
-#    ./start.sh logs <servicio>       tail -f de un servicio
+#    ./start.sh logs                  tail -f de TODOS los servicios Docker
+#    ./start.sh logs <servicio>       tail -f de un servicio (incl. mongo)
 #    ./start.sh health                Health check rápido
 #    ./start.sh creds                 Credenciales de prueba por rol
 #    ./start.sh build                 Reconstruye imágenes (sin cache con --no-cache)
+#    ./start.sh db                    Prepara/verifica solo MongoDB nativo
 #
-#  Requisitos: bash ≥4, docker, docker compose v2, curl, python3
+#  Requisitos: bash ≥4, docker, docker compose v2, curl, python3,
+#              mongod + mongosh (paquete mongodb-org), systemd, sudo
 # ═══════════════════════════════════════════════════════════════════════════
 set -uo pipefail
 
@@ -31,9 +39,18 @@ ORCH_RETENTION=5
 
 cd "$PROJECT_DIR"
 
-# Mapa servicio compose → nombre contenedor (para logs y status)
+# ── MongoDB nativo (NO contenerizado) ───────────────────────────────────────
+# Mongo corre como servicio de Linux (systemd). start.sh garantiza config +
+# replica set + arranque antes de levantar el stack Docker.
+MONGO_SERVICE="mongod"                 # unit de systemd
+MONGO_PORT=27017
+MONGO_RS="rs0"                         # replica set de un solo nodo (transacciones)
+MONGO_CONF="/etc/mongod.conf"
+MONGO_LOG="/var/log/mongodb/mongod.log"
+
+# Mapa servicio compose → nombre contenedor (para logs y status).
+# Mongo NO está aquí: es nativo y se gestiona aparte.
 declare -A COMPOSE_SVC=(
-  [mongo]=glamour-mongo
   [redis]=glamour-redis
   [meilisearch]=glamour-meili
   [hyperdx]=glamour-hyperdx
@@ -52,6 +69,9 @@ declare -A LOG_ALIASES=(
   [admin-panel]=admin
   [orchestrator]=orch
   [orch]=orch
+  [mongo]=mongo
+  [mongodb]=mongo
+  [db]=mongo
 )
 
 # Puertos para health checks HTTP
@@ -170,6 +190,157 @@ container_running() {
   [[ "$(docker inspect --format '{{.State.Status}}' "$1" 2>/dev/null || echo "missing")" == "running" ]]
 }
 
+# ── MongoDB nativo (systemd) ─────────────────────────────────────────────────
+# Ejecuta un comando con privilegios: directo si ya somos root, vía sudo si no.
+sudo_run() {
+  if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    "$@"
+  else
+    sudo "$@"
+  fi
+}
+
+# mongosh local (al puerto del host). Silencioso, devuelve el exit code del eval.
+mongo_eval() {
+  mongosh --quiet --port "$MONGO_PORT" --eval "$1" "${@:2}"
+}
+
+mongo_service_active() { systemctl is-active --quiet "$MONGO_SERVICE"; }
+
+# ¿El daemon acepta conexiones en el puerto?
+mongo_ping() {
+  mongo_eval 'db.adminCommand("ping").ok' &>/dev/null
+}
+
+# Espera a que Mongo acepte conexiones.
+wait_mongo() {
+  local timeout=${1:-30} elapsed=0
+  while ! mongo_ping; do
+    if (( elapsed >= timeout )); then
+      fail "MongoDB no respondió en ${timeout}s (puerto ${MONGO_PORT})"
+      return 1
+    fi
+    sleep 1; elapsed=$((elapsed + 1))
+  done
+  return 0
+}
+
+# Asegura que /etc/mongod.conf tenga replSet rs0 y bind accesible desde Docker.
+# Idempotente: solo escribe (y pide restart) si falta algo. Hace backup .bak.
+# Devuelve 0 = sin cambios, 1 = config modificada (requiere restart).
+ensure_mongo_config() {
+  if [[ ! -f "$MONGO_CONF" ]]; then
+    warn "No existe ${MONGO_CONF}; se omite ajuste de config (usa defaults del daemon)"
+    return 0
+  fi
+
+  local need_replset=1 need_bind=1
+  grep -qE "^\s*replSetName:\s*${MONGO_RS}\b" "$MONGO_CONF" && need_replset=0
+  # bind correcto si escucha en todas las interfaces (0.0.0.0 o bindIpAll)
+  grep -qE '^\s*bindIp:\s*0\.0\.0\.0' "$MONGO_CONF" && need_bind=0
+  grep -qE '^\s*bindIpAll:\s*true'    "$MONGO_CONF" && need_bind=0
+
+  if (( need_replset == 0 && need_bind == 0 )); then
+    return 0
+  fi
+
+  step "Ajustando ${MONGO_CONF} (replica set + bind para Docker)"
+  local tmp backup
+  tmp=$(mktemp)
+  cp "$MONGO_CONF" "$tmp"
+
+  if (( need_bind )); then
+    # Mongo debe escuchar en la interfaz del bridge de Docker para que los
+    # contenedores lleguen vía host.docker.internal. 0.0.0.0 = solo dev local
+    # (misma exposición que tenía el contenedor con el puerto publicado).
+    sed -i -E 's/^(\s*bindIp:\s*).*/\10.0.0.0/' "$tmp"
+    info "bindIp → 0.0.0.0 (accesible desde contenedores)"
+  fi
+
+  if (( need_replset )); then
+    # Bloque replication de nivel superior. El '#replication:' del template
+    # está comentado, así que añadimos uno real al final (YAML válido).
+    printf '\n# Añadido por start.sh: replica set de un nodo para transacciones\nreplication:\n  replSetName: %s\n' "$MONGO_RS" >> "$tmp"
+    info "replication.replSetName → ${MONGO_RS}"
+  fi
+
+  backup="${MONGO_CONF}.bak.$(date '+%Y%m%d-%H%M%S')"
+  sudo_run cp "$MONGO_CONF" "$backup"
+  sudo_run cp "$tmp" "$MONGO_CONF"
+  rm -f "$tmp"
+  ok "Config actualizada (backup: ${backup})"
+  return 1
+}
+
+# Inicia/habilita mongod; reinicia si la config cambió.
+ensure_mongo_running() {
+  local config_changed=$1
+  if mongo_service_active; then
+    if (( config_changed )); then
+      info "Reiniciando ${MONGO_SERVICE} (config modificada)..."
+      sudo_run systemctl restart "$MONGO_SERVICE"
+    else
+      ok "${MONGO_SERVICE} ya está activo"
+    fi
+  else
+    info "Arrancando ${MONGO_SERVICE}..."
+    sudo_run systemctl start "$MONGO_SERVICE"
+  fi
+  # Que sobreviva a reinicios del equipo.
+  systemctl is-enabled --quiet "$MONGO_SERVICE" 2>/dev/null || sudo_run systemctl enable "$MONGO_SERVICE" &>/dev/null || true
+
+  if ! wait_mongo 30; then
+    fail "MongoDB no quedó disponible. Revisa: sudo journalctl -u ${MONGO_SERVICE} -n 50"
+    return 1
+  fi
+  ok "MongoDB escuchando en localhost:${MONGO_PORT}"
+}
+
+# Inicializa el replica set rs0 si aún no está configurado.
+ensure_mongo_replset() {
+  # rs.status().ok == 1 → ya inicializado y con miembro.
+  if mongo_eval 'quit(rs.status().ok === 1 ? 0 : 1)' &>/dev/null; then
+    ok "Replica set ${MONGO_RS} ya inicializado"
+    return 0
+  fi
+  info "Inicializando replica set ${MONGO_RS} (nodo único)..."
+  if ! mongo_eval "rs.initiate({_id:'${MONGO_RS}',members:[{_id:0,host:'127.0.0.1:${MONGO_PORT}'}]})" &>/dev/null; then
+    warn "rs.initiate falló (¿replicación no habilitada en ${MONGO_CONF}?)"
+    warn "La app funcionará en modo standalone (sin transacciones atómicas)"
+    return 0
+  fi
+  # Esperar a que el nodo sea PRIMARY.
+  local i
+  for i in $(seq 1 30); do
+    if mongo_eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' &>/dev/null; then
+      ok "Replica set ${MONGO_RS} listo (nodo PRIMARY)"
+      return 0
+    fi
+    sleep 1
+  done
+  warn "El replica set se inició pero no alcanzó estado PRIMARY a tiempo"
+}
+
+# Orquesta toda la preparación de Mongo nativo.
+ensure_mongo() {
+  step "Preparando MongoDB (servicio nativo de Linux, NO contenerizado)"
+  require_cmd mongosh
+  require_cmd systemctl
+
+  if ! command -v mongod &>/dev/null && ! systemctl list-unit-files "${MONGO_SERVICE}.service" &>/dev/null; then
+    fail "MongoDB no está instalado como servicio nativo"
+    fail "  → instala el paquete mongodb-org y habilita ${MONGO_SERVICE}.service"
+    fail "  → docs: https://www.mongodb.com/docs/manual/installation/"
+    return 1
+  fi
+
+  local config_changed=0
+  ensure_mongo_config || config_changed=1
+  ensure_mongo_running "$config_changed" || return 1
+  ensure_mongo_replset
+  orch_log ok lifecycle "native mongo ready on :${MONGO_PORT} (rs=${MONGO_RS})"
+}
+
 # ── Banner ─────────────────────────────────────────────────────────────────
 show_banner() {
   echo -e "${C_PINK}${B}"
@@ -182,7 +353,7 @@ show_banner() {
  ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═╝
 EOF
   echo -e "${N}"
-  echo -e "  ${C_CYAN}sys.init // GLAMOUR CORE SYSTEM v3 (Docker Compose)${N}"
+  echo -e "  ${C_CYAN}sys.init // GLAMOUR CORE SYSTEM v4 (Docker + Mongo nativo)${N}"
   if [[ "${DEV_MODE:-0}" == 1 ]]; then
     echo -e "  ${C_YELLOW}MODE: DEVELOPMENT (hot reload)${N}"
   else
@@ -221,6 +392,13 @@ start_all() {
     warn "Se creó .env por defecto — verifica credenciales"
   else
     ok ".env detectado"
+  fi
+
+  # Mongo es nativo (systemd): debe estar listo ANTES de levantar el stack,
+  # porque los backends ya no esperan al contenedor (depends_on lo quitamos).
+  if ! ensure_mongo; then
+    fail "No se pudo preparar MongoDB nativo — abortando"
+    return 1
   fi
 
   step "Construyendo imágenes $([[ "${DEV_MODE:-0}" == 1 ]] && echo '(dev)'  || echo '(prod)')"
@@ -279,6 +457,7 @@ start_all() {
   echo -e "  ${C_CYAN}⚙️  API:${N}         http://localhost:${PORTS[api]}/api/v1"
   echo -e "  ${C_CYAN}🔍 Búsqueda:${N}    http://localhost:${PORTS[meilisearch]}"
   echo -e "  ${C_CYAN}📈 HyperDX:${N}     http://localhost:${PORTS[hyperdx]}"
+  echo -e "  ${C_CYAN}🗄  MongoDB:${N}     mongodb://localhost:${MONGO_PORT} ${D}(nativo, systemd)${N}"
   echo ""
   echo -e "  ${D}./start.sh status | logs <svc> | health | creds | stop | restart | build${N}"
   echo ""
@@ -291,14 +470,19 @@ start_all() {
 # ══════════════════════════════════════════════════════════════════════════
 
 stop_all() {
-  step "Deteniendo todos los servicios"
+  step "Deteniendo el stack Docker"
   info "docker compose down..."
   if dc down --remove-orphans 2>&1; then
-    ok "Stack detenido"
+    ok "Stack Docker detenido"
   else
     fail "docker compose down falló"
   fi
-  orch_log info lifecycle "stack stopped"
+  # MongoDB es un servicio de Linux, NO se detiene con el stack. Sigue activo
+  # para no perder disponibilidad de datos ni interrumpir otros consumidores.
+  if mongo_service_active; then
+    info "MongoDB (nativo) sigue activo — detenlo aparte con: sudo systemctl stop ${MONGO_SERVICE}"
+  fi
+  orch_log info lifecycle "docker stack stopped (native mongo left running)"
 }
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -328,9 +512,28 @@ show_status() {
   local svc_order=(mongo redis meilisearch hyperdx asynqmon api pos storefront admin pos-frontend)
 
   for svc in "${svc_order[@]}"; do
-    local container="${COMPOSE_SVC[$svc]}"
     local port="${PORTS[$svc]:-—}"
     local tech="${TECH[$svc]:-—}"
+
+    # Mongo no es un contenedor: lo reportamos como servicio systemd nativo.
+    if [[ "$svc" == "mongo" ]]; then
+      local m_state m_health
+      if mongo_service_active; then
+        m_state="${C_GREEN}✓ running${N}"
+      else
+        m_state="${C_RED}✗ inactive${N}"
+      fi
+      if mongo_ping; then
+        m_health="${C_GREEN}healthy${N}"
+      else
+        m_health="${C_RED}down${N}"
+      fi
+      printf "  %-16s %-7s %-20s %-12s ${m_state}  ${m_health}\n" \
+        "$svc" "$port" "systemd:${MONGO_SERVICE}" "$tech"
+      continue
+    fi
+
+    local container="${COMPOSE_SVC[$svc]}"
     local state health
 
     state=$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null || echo "missing")
@@ -366,6 +569,7 @@ show_status() {
   echo -e "  ${C_GRAY}HyperDX:       ${C_CYAN}http://localhost:${PORTS[hyperdx]}${N}"
   echo -e "  ${C_GRAY}Meilisearch:   ${C_CYAN}http://localhost:${PORTS[meilisearch]}/health${N}"
   echo -e "  ${C_GRAY}Asynqmon:      ${C_CYAN}http://localhost:8081${N}"
+  echo -e "  ${C_GRAY}MongoDB:       ${C_CYAN}mongodb://localhost:${MONGO_PORT} ${D}(nativo · systemd:${MONGO_SERVICE})${N}"
 
   echo ""
   echo -e "  ${D}Logs: ./start.sh logs <servicio>  (api, pos, storefront, admin, pos-frontend, ...)${N}"
@@ -397,6 +601,19 @@ run_health() {
     local url="${HEALTH_URLS[$svc]}"
     local port="${PORTS[$svc]:-—}"
     local stat_str
+
+    # Mongo: servicio nativo, se chequea con mongosh (no es contenedor).
+    if [[ "$svc" == "mongo" ]]; then
+      if mongo_ping; then
+        stat_str="${C_GREEN}✓ ping ok${N}"
+      elif mongo_service_active; then
+        stat_str="${C_YELLOW}⚠ activo, sin responder${N}"
+      else
+        stat_str="${C_RED}✗ caído${N}"
+      fi
+      printf "  %-16s %-7s %-30s %b\n" "$svc" "$port" "(systemd:${MONGO_SERVICE})" "$stat_str"
+      continue
+    fi
 
     if [[ -z "$url" ]]; then
       # Sin HTTP endpoint — verificar por container state
@@ -451,6 +668,21 @@ show_logs() {
       tail -f "$ORCHESTRATOR_LOG"
     else
       fail "No existe el log del orquestador: $ORCHESTRATOR_LOG"
+      exit 1
+    fi
+    return
+  fi
+
+  # Mongo: servicio nativo. Sus logs van a systemd/journal o al archivo de log.
+  if [[ "$svc" == "mongo" ]]; then
+    info "Mostrando logs de MongoDB nativo (Ctrl+C para salir)"
+    echo ""
+    if systemctl list-unit-files "${MONGO_SERVICE}.service" &>/dev/null; then
+      sudo_run journalctl -u "$MONGO_SERVICE" -f -n 50
+    elif [[ -f "$MONGO_LOG" ]]; then
+      sudo_run tail -f -n 50 "$MONGO_LOG"
+    else
+      fail "No encuentro logs de Mongo (ni journal ni ${MONGO_LOG})"
       exit 1
     fi
     return
@@ -567,8 +799,15 @@ main() {
       show_banner; show_credentials; echo "" ;;
     build)
       build_all "${2:-}" ;;
+    db|mongo|database)
+      show_banner
+      if ensure_mongo; then
+        ok "MongoDB nativo listo en localhost:${MONGO_PORT} (replica set ${MONGO_RS})"
+      else
+        exit 1
+      fi ;;
     *)
-      echo "Uso: $0 {start|dev|stop|restart [dev]|status|health|logs [svc]|creds|build [--no-cache]}"
+      echo "Uso: $0 {start|dev|stop|restart [dev]|status|health|logs [svc]|creds|build [--no-cache]|db}"
       exit 1 ;;
   esac
 }

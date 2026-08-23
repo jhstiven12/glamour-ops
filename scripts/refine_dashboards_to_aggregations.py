@@ -36,7 +36,7 @@ def hdx_request(method, path, body=None):
         return e.code, e.read().decode()[:500]
 
 
-def number_tile(tile_id, name, where, aggFn="count", valueExpression="*", x=0, y=0, w=8, h=8):
+def number_tile(tile_id, name, where, aggFn="count", valueExpression="Body", x=0, y=0, w=8, h=8):
     """Single-value tile: count of events matching `where`."""
     return {
         "id": tile_id,
@@ -55,7 +55,7 @@ def number_tile(tile_id, name, where, aggFn="count", valueExpression="*", x=0, y
     }
 
 
-def line_tile(tile_id, name, where, aggFn="count", valueExpression="*", groupBy=None,
+def line_tile(tile_id, name, where, aggFn="count", valueExpression="Body", groupBy=None,
               x=0, y=0, w=8, h=8, granularity="auto"):
     """Time series tile: count per interval with optional groupBy."""
     cfg = {
@@ -71,9 +71,8 @@ def line_tile(tile_id, name, where, aggFn="count", valueExpression="*", groupBy=
     }
     if groupBy:
         cfg["selectGroupBy"] = True
-        cfg["select"] = [{"aggFn": aggFn, "valueExpression": valueExpression, "alias": groupBy[0] if isinstance(groupBy, (list, tuple)) else groupBy}]
-        # groupBy espera array de objetos {valueExpression: 'field_name'}
         gb = groupBy[0] if isinstance(groupBy, (list, tuple)) else groupBy
+        cfg["select"] = [{"aggFn": aggFn, "valueExpression": valueExpression, "alias": gb}]
         cfg["groupBy"] = [{"valueExpression": gb}]
     return {
         "id": tile_id,
@@ -84,7 +83,7 @@ def line_tile(tile_id, name, where, aggFn="count", valueExpression="*", groupBy=
     }
 
 
-def table_tile(tile_id, name, where, groupBy, aggFn="count", valueExpression="*",
+def table_tile(tile_id, name, where, groupBy, aggFn="count", valueExpression="Body",
                x=0, y=0, w=8, h=8, limit=10):
     """Table tile: groupBy + count, ordered desc."""
     gb = groupBy[0] if isinstance(groupBy, (list, tuple)) else groupBy
@@ -130,39 +129,39 @@ def main():
         number_tile(
             "t0", "Errors per minute (level=error)",
             "level:error service:glamour-api",
-            aggFn="count", valueExpression="*",
+            aggFn="count", valueExpression="Body",
             x=0, y=0, w=6, h=5,
         ),
         number_tile(
             "t1", "Total requests/min (glamour-api)",
             "service:glamour-api",
-            aggFn="count", valueExpression="*",
+            aggFn="count", valueExpression="Body",
             x=6, y=0, w=6, h=5,
         ),
         number_tile(
             "t2", "5xx errors/min (glamour-api)",
             'service:glamour-api status:500',
-            aggFn="count", valueExpression="*",
+            aggFn="count", valueExpression="Body",
             x=12, y=0, w=6, h=5,
         ),
         number_tile(
             "t3", "4xx errors/min (glamour-api)",
             'service:glamour-api status:400',
-            aggFn="count", valueExpression="*",
+            aggFn="count", valueExpression="Body",
             x=18, y=0, w=6, h=5,
         ),
         # Row 2: time series
         line_tile(
             "t4", "Errors per minute (level=error)",
             "level:error service:glamour-api",
-            aggFn="count", valueExpression="*",
+            aggFn="count", valueExpression="Body",
             groupBy=None,
             x=0, y=5, w=12, h=8, granularity="1 minute",
         ),
         line_tile(
             "t5", "Requests/sec by status (glamour-api)",
             "service:glamour-api",
-            aggFn="count", valueExpression="*",
+            aggFn="count", valueExpression="Body",
             groupBy=["status"],
             x=12, y=5, w=12, h=8, granularity="1 minute",
         ),
@@ -171,7 +170,7 @@ def main():
             "t6", "Top routes by volume (5m)",
             "service:glamour-api",
             groupBy=["route"],
-            aggFn="count", valueExpression="*",
+            aggFn="count", valueExpression="Body",
             x=0, y=13, w=12, h=9, limit=15,
         ),
         # Live logs tile (no aggregation, just search)

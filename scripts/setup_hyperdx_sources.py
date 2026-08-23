@@ -21,6 +21,8 @@ HYPERDX_URL = os.environ.get("HYPERDX_URL", "http://localhost:8000")
 DRY_RUN = "--dry-run" in sys.argv
 
 DEFAULT_CONNECTION_HOST = "http://localhost:8123"
+DEFAULT_CONNECTION_USERNAME = "default"  # ClickHouse self-hosted has no `admin` user
+DEFAULT_CONNECTION_PASSWORD = ""
 
 
 def hdx_request(method, path, body=None):
@@ -87,6 +89,25 @@ def main():
         sys.exit(1)
     conn_id = conn["_id"]
     print(f"Using connection: {conn['name']} → {conn['host']} (id={conn_id})")
+
+    # 1b. Fix the username/password. Self-hosted ClickHouse only has
+    # the `default` user (no auth). If the connection has the wrong
+    # username, the clickhouse-proxy.test fails and all chart queries
+    # return 0 rows.
+    if conn.get("username") != DEFAULT_CONNECTION_USERNAME:
+        print(f"  Connection has username='{conn.get('username')}' — fixing to '{DEFAULT_CONNECTION_USERNAME}'")
+        if not DRY_RUN:
+            status, _ = hdx_request("PUT", f"/connections/{conn_id}", {
+                "id": conn_id,
+                "name": conn["name"],
+                "host": conn["host"],
+                "username": DEFAULT_CONNECTION_USERNAME,
+                "password": DEFAULT_CONNECTION_PASSWORD,
+            })
+            if status == 200:
+                print("  ✓ username updated")
+            else:
+                print(f"  ✗ update failed (HTTP {status})")
 
     # 2. Delete demo connections (all connections pointing to sql-clickhouse.clickhouse.com)
     print("\nCleaning up demo connections (sql-clickhouse.clickhouse.com)...")
