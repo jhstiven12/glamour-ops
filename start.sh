@@ -7,7 +7,7 @@
 #  (config + replica set rs0 + health) y luego levanta el resto del stack con
 #  docker compose:
 #    Nativo (systemd): mongo
-#    Docker:           redis, meilisearch, hyperdx, asynqmon,
+#    Docker:           redis, meilisearch, asynqmon,
 #                      glamour-api, glamour-pos, storefront, admin-panel,
 #                      pos-frontend
 #  Los contenedores acceden a Mongo vía host.docker.internal:27017.
@@ -53,7 +53,7 @@ MONGO_LOG="/var/log/mongodb/mongod.log"
 declare -A COMPOSE_SVC=(
   [redis]=glamour-redis
   [meilisearch]=glamour-meili
-  [hyperdx]=glamour-hyperdx
+  [observability]=glamour-opensearch
   [asynqmon]=glamour-asynqmon
   [api]=glamour-api
   [pos]=glamour-pos
@@ -79,7 +79,7 @@ declare -A PORTS=(
   [mongo]=27017
   [redis]=6379
   [meilisearch]=7700
-  [hyperdx]=8080
+  [observability]=5601
   [api]=6010
   [pos]=6001
   [storefront]=3000
@@ -173,6 +173,13 @@ dc() {
     compose_args+=(-f "${SCRIPT_DIR}/docker-compose.dev.yml")
   fi
   docker compose "${compose_args[@]}" "$@"
+}
+
+# El stack de observabilidad (Vector + OpenSearch + Prometheus + Data Prepper)
+# vive en su propio compose porque tiene un ciclo de vida distinto: se puede
+# reiniciar sin tocar la tienda, y arranca mucho más lento (JVM).
+dco() {
+  docker compose -f "${SCRIPT_DIR}/observability/docker-compose.yml" "$@"
 }
 
 # Verifica si un contenedor está running + healthy
@@ -410,6 +417,16 @@ start_all() {
     return 1
   fi
 
+  step "Levantando stack de observabilidad"
+  info "docker compose -f observability/docker-compose.yml up -d..."
+  if dco up -d 2>&1; then
+    ok "Observabilidad levantada"
+  else
+    # No es fatal: la tienda funciona sin observabilidad (el sink OTel y el
+    # tracer quedan en noop si no hay backend al que exportar).
+    warn "observabilidad no levantó — el stack sigue sin telemetría"
+  fi
+
   step "Levantando stack completo"
   info "docker compose up -d..."
   if ! dc up -d 2>&1; then
@@ -419,7 +436,7 @@ start_all() {
 
   step "Esperando health checks (puede tardar 30-60s)"
   local checks=(
-    "hyperdx     http://localhost:${PORTS[hyperdx]}/            90"
+    "observability http://localhost:${PORTS[observability]}/api/status  90"
     "meilisearch http://localhost:${PORTS[meilisearch]}/health 30"
     "api         http://localhost:${PORTS[api]}/health       30"
     "pos         http://localhost:${PORTS[pos]}/health        30"
@@ -456,7 +473,7 @@ start_all() {
   echo -e "  ${C_CYAN}🖥  POS:${N}         http://localhost:${PORTS[pos-frontend]}"
   echo -e "  ${C_CYAN}⚙️  API:${N}         http://localhost:${PORTS[api]}/api/v1"
   echo -e "  ${C_CYAN}🔍 Búsqueda:${N}    http://localhost:${PORTS[meilisearch]}"
-  echo -e "  ${C_CYAN}📈 HyperDX:${N}     http://localhost:${PORTS[hyperdx]}"
+  echo -e "  ${C_CYAN}📈 Observabilidad:${N} http://localhost:${PORTS[observability]}"
   echo -e "  ${C_CYAN}🗄  MongoDB:${N}     mongodb://localhost:${MONGO_PORT} ${D}(nativo, systemd)${N}"
   echo ""
   echo -e "  ${D}./start.sh status | logs <svc> | health | creds | stop | restart | build${N}"
@@ -476,6 +493,12 @@ stop_all() {
     ok "Stack Docker detenido"
   else
     fail "docker compose down falló"
+  fi
+  info "deteniendo observabilidad..."
+  if dco down --remove-orphans 2>&1; then
+    ok "Observabilidad detenida"
+  else
+    warn "no se pudo detener la observabilidad"
   fi
   # MongoDB es un servicio de Linux, NO se detiene con el stack. Sigue activo
   # para no perder disponibilidad de datos ni interrumpir otros consumidores.
@@ -500,7 +523,7 @@ show_status() {
     [mongo]="MongoDB 7"
     [redis]="Redis 7"
     [meilisearch]="Meilisearch"
-    [hyperdx]="HyperDX (ClickHouse + OTel)"
+    [observability]="Observabilidad (Vector + OpenSearch)"
     [asynqmon]="Asynqmon"
     [api]="Go (Fiber v2)"
     [pos]="Go (Fiber v2)"
@@ -509,7 +532,7 @@ show_status() {
     [pos-frontend]="React (Vite)"
   )
 
-  local svc_order=(mongo redis meilisearch hyperdx asynqmon api pos storefront admin pos-frontend)
+  local svc_order=(mongo redis meilisearch observability asynqmon api pos storefront admin pos-frontend)
 
   for svc in "${svc_order[@]}"; do
     local port="${PORTS[$svc]:-—}"
@@ -566,7 +589,7 @@ show_status() {
   echo -e "  ${C_GRAY}Admin Panel:   ${C_CYAN}http://localhost:${PORTS[admin]}${N}"
   echo -e "  ${C_GRAY}POS Frontend:  ${C_CYAN}http://localhost:${PORTS[pos-frontend]}${N}"
   echo -e "  ${C_GRAY}Backend API:   ${C_CYAN}http://localhost:${PORTS[api]}/health${N}"
-  echo -e "  ${C_GRAY}HyperDX:       ${C_CYAN}http://localhost:${PORTS[hyperdx]}${N}"
+  echo -e "  ${C_GRAY}Observabilidad:${C_CYAN} http://localhost:${PORTS[observability]}${N}"
   echo -e "  ${C_GRAY}Meilisearch:   ${C_CYAN}http://localhost:${PORTS[meilisearch]}/health${N}"
   echo -e "  ${C_GRAY}Asynqmon:      ${C_CYAN}http://localhost:8081${N}"
   echo -e "  ${C_GRAY}MongoDB:       ${C_CYAN}mongodb://localhost:${MONGO_PORT} ${D}(nativo · systemd:${MONGO_SERVICE})${N}"
@@ -589,7 +612,7 @@ run_health() {
     [mongo]=""
     [redis]=""
     [meilisearch]="http://localhost:${PORTS[meilisearch]}/health"
-    [hyperdx]="http://localhost:${PORTS[hyperdx]}/"
+    [observability]="http://localhost:${PORTS[observability]}/api/status"
     [api]="http://localhost:${PORTS[api]}/health"
     [pos]="http://localhost:${PORTS[pos]}/health"
     [storefront]="http://localhost:${PORTS[storefront]}"
@@ -597,7 +620,7 @@ run_health() {
     [pos-frontend]="http://localhost:${PORTS[pos-frontend]}"
   )
 
-  for svc in mongo redis meilisearch hyperdx api pos storefront admin pos-frontend; do
+  for svc in mongo redis meilisearch observability api pos storefront admin pos-frontend; do
     local url="${HEALTH_URLS[$svc]}"
     local port="${PORTS[$svc]:-—}"
     local stat_str

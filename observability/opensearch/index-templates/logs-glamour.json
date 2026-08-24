@@ -1,0 +1,55 @@
+{
+  "index_patterns": ["logs-glamour-*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": true,
+      "properties": {
+        "timestamp":       { "type": "date" },
+        "message":         { "type": "text" },
+
+        "service":         { "type": "keyword" },
+        "level":           { "type": "keyword" },
+        "component":       { "type": "keyword" },
+        "env":             { "type": "keyword" },
+        "release":         { "type": "keyword" },
+        "host":            { "type": "keyword" },
+
+        "route":           { "type": "keyword" },
+        "method":          { "type": "keyword" },
+        "url":             { "type": "keyword", "ignore_above": 2048 },
+        "status":          { "type": "integer" },
+        "duration_ms":     { "type": "long" },
+        "response_time_ms":{ "type": "float" },
+        "bytes_sent":      { "type": "long" },
+        "request_size":    { "type": "long" },
+
+        "transaction_id":  { "type": "keyword" },
+        "session_id":      { "type": "keyword" },
+        "user_id_hash":    { "type": "keyword" },
+        "trace_id":        { "type": "keyword" },
+        "span_id":         { "type": "keyword" },
+
+        "ip":              { "type": "ip", "ignore_malformed": true },
+        "user_agent":      { "type": "keyword", "ignore_above": 256 },
+        "referer":         { "type": "keyword", "ignore_above": 256 },
+        "content_type":    { "type": "keyword" },
+
+        "pii_redactions":      { "type": "integer" },
+        "pii_redaction_kinds": { "type": "keyword" },
+        "pii_email_matches":   { "type": "integer" },
+        "pii_card_matches":    { "type": "integer" },
+        "pii_key_matches":     { "type": "integer" }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Logs de GLAMOUR ingeridos por Vector desde OTLP. Campos derivados del entry de internal/middleware/logging.go y del handler de /api/v1/logs.",
+    "managed_by": "ops/observability/bootstrap.sh"
+  }
+}

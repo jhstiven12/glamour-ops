@@ -1,0 +1,21 @@
+---
+# Config de OpenSearch Dashboards para el stack local de GLAMOUR.
+#
+# Se monta como archivo (no como env vars) porque `data_source.enabled`
+# no se puede activar por variable de entorno: sin él, la API rechaza el
+# saved object de tipo `data-source` con
+#   "Unsupported saved object type: 'data-source'"
+# y no se puede registrar Prometheus como origen de métricas.
+#
+# Sin credenciales ni requestHeadersWhitelist: el plugin de seguridad va
+# desactivado (DISABLE_SECURITY_DASHBOARDS_PLUGIN=true en el compose).
+
+server.host: "0.0.0.0"
+server.name: glamour-dashboards
+
+opensearch.hosts: [http://opensearch:9200]
+opensearch.ssl.verificationMode: none
+
+# Orígenes de datos externos → habilita consultar Prometheus con PromQL
+# desde la sección Metrics y desde los dashboards.
+data_source.enabled: true

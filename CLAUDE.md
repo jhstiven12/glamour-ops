@@ -47,7 +47,8 @@ GLAMOUR/
 | Colas | Asynq (Redis-based) — emails, tareas de inventario |
 | Búsqueda | Meilisearch — full-text, facetas, typo-tolerant |
 | Auth | Authentik OIDC (JWT RS256) + PIN para cajeros |
-| Logs | Zerolog (Go) |
+| Logs | Zerolog (Go) → OTLP → Vector → OpenSearch |
+| Observabilidad | Vector + OpenSearch Dashboards (:5601) + Prometheus — ver `ops/observability/` |
 | Uploads | Disco local → servidos como `/uploads/*` |
 | Pagos | Wompi (principal), MercadoPago |
 | CI/CD | GitHub repos — build manual con `go build` / `npx vite build` |

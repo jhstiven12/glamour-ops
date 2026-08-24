@@ -7,19 +7,20 @@
 #                                             # modo desarrollo (hot reload)
 #
 #  Servicios:
-#    Infra:       redis, meilisearch, hyperdx-local, asynqmon
+#    Infra:       redis, meilisearch, asynqmon
 #                 (MongoDB corre nativo en el host vía systemd, NO en Docker)
 #    Backends:    glamour-api (6010), glamour-pos (6001)
 #    Frontends:   storefront (3000), admin-panel (3001), pos-frontend (3002)
 #
-#  Observabilidad:
-#    hyperdx-local:2-beta trae todo en uno (ClickHouse + OTel collector + UI).
-#      UI             → http://localhost:8080
-#      OTLP HTTP      → http://localhost:4318 (cliente OTel del backend)
-#      OTLP gRPC      → http://localhost:4317
-#      ClickHouse     → http://localhost:8123
-#    Los backends Go exportan logs/traces via OTLP usando el paquete
-#    `pkg/observability/otel.go` (ver .env.example para OTEL_*).
+#  Observabilidad: stack aparte en ops/observability/ (Vector + OpenSearch).
+#    docker compose -f ops/observability/docker-compose.yml up -d
+#    ./ops/observability/bootstrap.sh
+#      UI (Dashboards) → http://localhost:5601
+#      OTLP HTTP logs  → http://localhost:4318  (Vector)
+#      OTLP gRPC trazas→ localhost:21890        (Data Prepper)
+#      Prometheus      → http://localhost:9090
+#    Los backends Go exportan logs y trazas via OTLP con
+#    `pkg/observability/otel.go` y `tracing.go` (ver .env.example).
 #
 #  Authentik (IdP OIDC) se levanta aparte:
 #    cd auth-poc && docker compose up -d
@@ -68,29 +69,6 @@ services:
       timeout: 5s
       retries: 5
 
-  hyperdx-local:
-    image: docker.hyperdx.io/hyperdx/hyperdx-local:2-beta
-    container_name: glamour-hyperdx
-    restart: unless-stopped
-    # DNS explícito para que el entry script pueda descargar `concurrently`
-    # via `npx` (la imagen no lo trae preinstalado).
-    dns:
-      - 8.8.8.8
-      - 1.1.1.1
-    ports:
-      - "8080:8080"   # UI
-      - "8000:8000"   # API (HyperDX)
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
-      - "8123:8123"   # ClickHouse HTTP
-    volumes:
-      - hyperdx_data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080 > /dev/null || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
 
   asynqmon:
     image: hibiken/asynqmon:latest
@@ -144,7 +122,8 @@ services:
       - MONGODB_URI=mongodb://host.docker.internal:27017/glamour?directConnection=true
       - REDIS_URL=redis://redis:6379
       - MEILI_HOST=http://meilisearch:7700
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://hyperdx-local:4318
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://glamour-vector:4318
+      - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=glamour-data-prepper:21890
       - OTEL_SERVICE_NAME=glamour-api
       - OTEL_DEPLOYMENT_ENVIRONMENT=development
       - WOMPI_BASE_URL=http://wompi-mock:3101
@@ -164,8 +143,6 @@ services:
       redis:
         condition: service_healthy
       meilisearch:
-        condition: service_healthy
-      hyperdx-local:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6010/health || exit 1"]
@@ -193,7 +170,8 @@ services:
       - MONGODB_URI=mongodb://host.docker.internal:27017/glamour?directConnection=true
       - REDIS_URL=redis://redis:6379
       - MEILI_HOST=http://meilisearch:7700
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://hyperdx-local:4318
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://glamour-vector:4318
+      - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=glamour-data-prepper:21890
       - OTEL_SERVICE_NAME=glamour-pos
       - OTEL_DEPLOYMENT_ENVIRONMENT=development
       - WOMPI_BASE_URL=http://wompi-mock:3101
@@ -277,5 +255,4 @@ services:
 volumes:
   redis_data:
   meili_data:
-  hyperdx_data:
   

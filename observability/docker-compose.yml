@@ -1,0 +1,172 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  GLAMOUR — Stack de observabilidad (reemplaza HyperDX)
+#
+#  Pipeline:  apps ──OTLP──► Vector ──► OpenSearch          (logs)
+#             apps /metrics ◄─scrape── Vector ──► Prometheus (métricas)
+#             apps ──OTLP──► Data Prepper ──► OpenSearch     (trazas)
+#
+#  Vector es el proyecto open source de Datadog (MPL-2.0). Data Prepper
+#  se limita a trazas porque la UI de Trace Analytics de OpenSearch sólo
+#  se activa con su esquema `otel-v1-apm-span-*` + `otel-v1-apm-service-map`.
+#
+#  Levantar:
+#    docker compose -f ops/observability/docker-compose.yml up -d
+#    ./ops/observability/bootstrap.sh
+#
+#  Puertos:
+#    OpenSearch            → http://localhost:9200
+#    OpenSearch Dashboards → http://localhost:5601   ← la UI
+#    Prometheus            → http://localhost:9090
+#    Vector API            → http://localhost:8686
+#    OTLP HTTP (logs)      → http://localhost:4318   ← lo consume el backend Go
+#    OTLP gRPC (logs)      → localhost:4317
+#    OTLP gRPC (trazas)    → localhost:21890
+#
+#  ⚠ 4317/4318 los ocupaba HyperDX. Bajarlo antes de levantar este stack:
+#      docker stop glamour-hyperdx
+#
+#  Seguridad: plugin desactivado (nodo único, sin TLS ni auth) — coherente
+#  con Meilisearch/Redis del stack local. NO usar así en producción.
+# ═══════════════════════════════════════════════════════════════════════════
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:2.19.0
+    container_name: glamour-opensearch
+    restart: unless-stopped
+    environment:
+      - cluster.name=glamour-observability
+      - node.name=opensearch
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      # Heap chico a propósito: la máquina ya corre ~14 contenedores.
+      - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g
+      - DISABLE_SECURITY_PLUGIN=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    networks: [observability]
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.19.0
+    container_name: glamour-osd
+    restart: unless-stopped
+    environment:
+      - DISABLE_SECURITY_DASHBOARDS_PLUGIN=true
+    ports:
+      - "5601:5601"
+    volumes:
+      # Montado rw a propósito: el entrypoint reescribe el yml al desinstalar
+      # el plugin de seguridad. Aquí vive `data_source.enabled`, que no se
+      # puede activar por variable de entorno.
+      - ./opensearch-dashboards/opensearch_dashboards.yml:/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    networks: [observability]
+
+  vector:
+    image: timberio/vector:0.44.0-debian
+    container_name: glamour-vector
+    restart: unless-stopped
+    # Los backends Go corren NATIVOS en el host (systemd/start.sh), no en
+    # Docker. Vector necesita host.docker.internal para scrapear /metrics.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "4317:4317"   # OTLP gRPC  (logs)
+      - "4318:4318"   # OTLP HTTP  (logs) — endpoint que ya usa el backend Go
+      - "8686:8686"   # API de Vector (health, top, tap)
+    volumes:
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - vector_data:/var/lib/vector
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    healthcheck:
+      # La imagen de Vector es mínima: no trae curl, wget ni nc — sólo bash.
+      # Se comprueba el puerto de la API con el /dev/tcp de bash, invocando
+      # bash explícitamente: CMD-SHELL usa /bin/sh (dash), que no lo soporta.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8686"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - observability
+      - glamour_default
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: glamour-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Retención 7d, igual que los logs (equivale al ttl:168h del stack viejo).
+      - --storage.tsdb.retention.time=7d
+      # Vector empuja las métricas por remote_write en vez de que Prometheus
+      # scrapee: así hay un solo pipeline (Vector) para todas las señales.
+      - --web.enable-remote-write-receiver
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [observability]
+
+  data-prepper:
+    image: opensearchproject/data-prepper:2.10.1
+    container_name: glamour-data-prepper
+    restart: unless-stopped
+    environment:
+      - JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "21890:21890"   # otel_trace_source (OTLP gRPC)
+      - "4900:4900"     # API de Data Prepper
+    volumes:
+      - ./data-prepper/pipelines.yaml:/usr/share/data-prepper/pipelines/pipelines.yaml:ro
+      - ./data-prepper/data-prepper-config.yaml:/usr/share/data-prepper/config/data-prepper-config.yaml:ro
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - observability
+      - glamour_default
+
+volumes:
+  opensearch_data:
+  prometheus_data:
+  vector_data:
+
+networks:
+  observability:
+    driver: bridge
+  # Red del stack principal (docker compose --project-directory <raíz>),
+  # para alcanzar glamour-api/glamour-pos cuando corran en contenedor.
+  glamour_default:
+    external: true
+    name: glamour_default

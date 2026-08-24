@@ -1,16 +1,12 @@
-# Alertas Grafana originales traducidas a HyperDX search syntax.
-# Self-hosted v2-beta tiene un bug en POST /saved-search (500) que
-# bloquea la creación programática. Usar este archivo como referencia
-# para crear las alertas manualmente en el UI:
-#   1. Settings → Webhooks → crear un canal (Slack/email/webhook)
-#   2. Saved Searches → New → pegar el `where` y guardar
-#   3. Alerts → New → source=saved_search, threshold=umbral,
-#      threshold_type=above, interval=cada N minutos, channel=webhook
+# ARCHIVO HISTÓRICO — ya no se aplica directamente.
 #
-# Cada bloque `id:` corresponde a un alert de glamour-go/deploy/grafana/
-# provisioning/alerting/rules.yaml. El campo `where` es la query
-# traducida (LogQL → HyperDX search). El threshold es una estimación
-# conservadora del rate; ajustar según el flujo real.
+# Estas son las alertas originales de Grafana, traducidas en su día a la
+# sintaxis de HyperDX. Nunca llegaron a crearse: la API self-hosted de
+# HyperDX devolvía 500 en POST /saved-search.
+#
+# Su traducción viva son los monitors de OpenSearch Alerting definidos en
+# ops/observability/setup_alerts.py, que sí se crean por script. Este
+# archivo se conserva sólo como referencia de los umbrales originales.
 
 - id: high-error-rate
   title: High error rate

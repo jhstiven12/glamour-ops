@@ -1,0 +1,60 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  Data Prepper — SÓLO trazas
+#
+#  Los logs y las métricas los maneja Vector. Data Prepper existe aquí por
+#  una razón concreta: la UI de Trace Analytics de OpenSearch (waterfall +
+#  mapa de servicios) sólo funciona con los índices que genera este
+#  pipeline — `otel-v1-apm-span-*` y `otel-v1-apm-service-map`. El mapa de
+#  servicios exige agregar relaciones entre spans, algo que Vector con VRL
+#  no resuelve de forma razonable.
+#
+#  Los backends Go exportan spans por OTLP/gRPC a :21890
+#  (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, ver Fase 4).
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Recibe los spans y los reparte a los dos pipelines de proceso.
+entry-pipeline:
+  delay: "100"
+  source:
+    otel_trace_source:
+      ssl: false
+      port: 21890
+  buffer:
+    bounded_blocking:
+      buffer_size: 10240
+      batch_size: 160
+  sink:
+    - pipeline:
+        name: "raw-trace-pipeline"
+    - pipeline:
+        name: "service-map-pipeline"
+
+# Spans individuales → alimenta el waterfall y la búsqueda de trazas.
+raw-trace-pipeline:
+  source:
+    pipeline:
+      name: "entry-pipeline"
+  processor:
+    - otel_traces:
+  sink:
+    - opensearch:
+        hosts: ["http://opensearch:9200"]
+        insecure: true
+        index_type: trace-analytics-raw
+
+# Relaciones entre servicios → alimenta el mapa de servicios.
+# El `window_duration` es la ventana en la que se correlacionan spans
+# padre/hijo para inferir una arista del mapa.
+service-map-pipeline:
+  delay: "100"
+  source:
+    pipeline:
+      name: "entry-pipeline"
+  processor:
+    - service_map:
+        window_duration: 180
+  sink:
+    - opensearch:
+        hosts: ["http://opensearch:9200"]
+        insecure: true
+        index_type: trace-analytics-service-map

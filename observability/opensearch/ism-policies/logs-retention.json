@@ -1,0 +1,29 @@
+{
+  "policy": {
+    "description": "Retención de 7 días para los logs de GLAMOUR. Equivale al ttl:168h que tenía el exporter de ClickHouse en el stack HyperDX.",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [],
+        "transitions": [
+          {
+            "state_name": "delete",
+            "conditions": { "min_index_age": "7d" }
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [{ "delete": {} }],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      {
+        "index_patterns": ["logs-glamour-*"],
+        "priority": 200
+      }
+    ]
+  }
+}

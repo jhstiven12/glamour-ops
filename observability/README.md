@@ -1,117 +1,200 @@
-# Observability — quick reference
+# Observabilidad — GLAMOUR
 
-Stack de observabilidad local: **HyperDX self-hosted** (todo-en-uno:
-ClickHouse + OpenTelemetry collector + UI) reemplazando el anterior
-Loki + Grafana. Los backends Go y el cliente Next.js exportan logs
-vía **OpenTelemetry OTLP HTTP** al collector interno de HyperDX
-(puerto 4318). Un `transaction_id` UUID v4 generado en el cliente
-viaja en el header `X-Request-Id` y se loguea en cada capa,
-permitiendo reconstruir una sesión completa con un solo ID.
+Stack local: **Vector** (el proyecto open source de Datadog) como pipeline
+único, **OpenSearch** como almacenamiento y **OpenSearch Dashboards** como
+UI. Reemplaza al anterior HyperDX self-hosted.
 
-HyperDX almacena los logs en ClickHouse (tabla `otel_logs` con
-columnas `Timestamp`, `ServiceName`, `SeverityText`, `Body`, más
-`LogAttributes` y `ResourceAttributes` como `Map(String, String)`).
-La UI de HyperDX permite búsqueda full-text sobre `Body` y filtrado
-sobre cualquier atributo con sintaxis `campo:valor`.
+Todo corre en local. No se envía nada a ninguna nube.
 
-## Acceso local
+## Arquitectura
+
+```
+Frontends (storefront / admin / pos-frontend)
+   │  POST /api/v1/logs
+   ▼
+glamour-api :6010 ─┬─ zerolog → OTel logs ──OTLP/HTTP :4318──┐
+glamour-pos  :6001 ┘                                          │
+   │                                                          ▼
+   ├─ /metrics (fiberprometheus) ◄──scrape───────────────  VECTOR
+   │                                                       │     │
+   └─ OTel traces ──OTLP/gRPC :21890──► DATA PREPPER       │     │
+                                             │             │     │
+                     otel-v1-apm-span-*      │  logs-glamour-*   │ remote_write
+                     otel-v1-apm-service-map ▼             ▼     ▼
+                                       ┌──────────────┐  ┌────────────┐
+                                       │  OpenSearch  │  │ Prometheus │
+                                       └──────────────┘  └────────────┘
+                                                ▲              ▲
+                                    ┌───────────────────────────┐
+                                    │ OpenSearch Dashboards:5601│
+                                    └───────────────────────────┘
+```
+
+**Por qué Data Prepper además de Vector.** La UI de Trace Analytics de
+OpenSearch (waterfall + mapa de servicios) sólo funciona con los índices
+`otel-v1-apm-span-*` y `otel-v1-apm-service-map`, que únicamente produce
+Data Prepper — el mapa exige correlacionar spans padre/hijo, algo que Vector
+con VRL no resuelve razonablemente. Vector se queda con el volumen grande
+(logs y métricas); Data Prepper sólo con trazas.
+
+**Las métricas no requieren instrumentar nada.** Los backends ya exponían
+`/metrics` con `fiberprometheus`; Vector lo scrapea y lo empuja a Prometheus.
+
+## Levantar
+
+```bash
+docker compose -f ops/observability/docker-compose.yml up -d
+./ops/observability/bootstrap.sh          # templates, ISM, datasource, index patterns
+python3 ops/observability/setup_dashboards.py
+python3 ops/observability/setup_alerts.py
+```
+
+`./ops/start.sh` levanta y baja este stack junto con el resto.
+
+## Acceso
 
 | Recurso | URL | Auth |
 |---|---|---|
-| **HyperDX UI** (search, dashboards, alerts) | `http://localhost:8080` | sin auth (dev) |
-| **HyperDX API** (gestión de dashboards/alerts) | `http://localhost:8000` | sin auth en self-hosted (IS_LOCAL_APP_MODE) |
-| **ClickHouse HTTP** (queries SQL directas) | `http://localhost:8123` | sin auth (dev) |
-| **OpenTelemetry collector** (OTLP/HTTP) | `http://localhost:4318` | sin auth (dev) |
-| **OpenTelemetry collector** (OTLP/gRPC) | `http://localhost:4317` | sin auth (dev) |
+| **OpenSearch Dashboards** (la UI) | http://localhost:5601 | sin auth (dev) |
+| OpenSearch | http://localhost:9200 | sin auth (dev) |
+| Prometheus | http://localhost:9090 | sin auth (dev) |
+| API de Vector | http://localhost:8686 | sin auth (dev) |
+| OTLP HTTP — logs | http://localhost:4318 | — |
+| OTLP gRPC — logs | localhost:4317 | — |
+| OTLP gRPC — trazas | localhost:21890 | — |
 
-Para HyperDX Cloud, configurar `OTEL_EXPORTER_OTLP_HEADERS=authorization=<api_key>`
-y apuntar `OTEL_EXPORTER_OTLP_ENDPOINT` al endpoint cloud
-(https://in-otel.hyperdx.io:4318).
+El plugin de seguridad de OpenSearch va **desactivado** (nodo único, sin TLS),
+igual que Redis y Meilisearch en local. No usar esta configuración en producción.
 
-## Dashboards incluidos
+## Dónde mirar qué
 
-10 dashboards pre-creados via `ops/scripts/migrate_dashboards_to_hyperdx.py`.
-Cada uno se compone de `tiles` de tipo `search` con la query traducida
-de LogQL a HyperDX search syntax. Refinar a chart de agregación (time,
-number, table) es una segunda iteración — el JSON de Grafana no
-mapea 1:1 al schema de HyperDX v2 self-hosted.
-
-| Dashboard | Propósito |
+| Necesito… | Ir a |
 |---|---|
-| **Glamour — Business KPIs** | Funnel completo, conversion rates, payment events, top sources/UTMs |
-| **Glamour — Command Center** | RPS, error ratio, p95 latency, conversion, payment events, service health |
-| **Glamour — Errors & Latency** | Errors/min, p95/p99 latency por route, requests por level/status |
-| **Glamour — Conversion Funnel** | Funnel por evento, conversion rate, cart abandonment, revenue, top productos |
-| **Glamour — Live Logs** | Total log lines, errors/warnings, live tail por servicio |
-| **Glamour — PII Redaction Audit** | Redactions por kind, top routes, audit log |
-| **Glamour — Requests & Status Codes** | Total RPS, 4xx/5xx, error ratio, requests por status, top 20 rutas, latencia |
-| **Glamour — Services Overview** | Throughput, latencia, errores, bytes por servicio |
-| **Glamour — Loki Sink Health** | (legacy: circuito del sink OTel, ahora N/A con el SDK OTel) |
-| **Glamour — Service Status & Request Breakdown** | Status por servicio, top 30 rutas con desglose de códigos |
+| Buscar en los logs | **Discover** → `logs-glamour-*` |
+| Ver una petición completa entre servicios | **Trace Analytics** |
+| RPS, latencia por PromQL | **Metrics** (datasource `glamour-prometheus`) |
+| Estado general | Dashboard **Command Center** |
+| Si saltó una alerta | **Alerting** |
+
+## Dashboards
+
+9 dashboards creados por `setup_dashboards.py`, todos con agregaciones reales
+(los de HyperDX eran tiles de búsqueda que no agregaban nada):
+
+Command Center · Errores y Latencia · Requests y Códigos de Estado ·
+Servicios · Logs en Vivo · Auditoría de PII · Trazabilidad ·
+Checkout y Pagos · POS
+
+Se descartó el dashboard `glamour-sink`: medía el circuit breaker del sink
+Loki, que ya no existe. Su reemplazo es la alerta `log-pipeline-silent`.
 
 ## Alertas
 
-Las 11 alertas Grafana originales están documentadas en
-`ops/observability/alerts/legacy-grafana.yaml` con la query traducida,
-threshold, interval y severity. La API self-hosted de HyperDX v2-beta
-tiene un bug en `POST /saved-search` (500) que bloquea la creación
-programática de alertas `source=saved_search`. Las alertas se crean
-manualmente en el UI con la info del YAML.
+11 monitors creados por `setup_alerts.py` en el plugin de Alerting. Este paso
+era **imposible en HyperDX**: su API self-hosted devolvía 500 en
+`POST /saved-search`, así que las alertas quedaron sólo documentadas.
 
-Workflow de creación:
-1. Settings → Webhooks → crear un canal (Slack/email/webhook)
-2. Saved Searches → New → pegar el `where` del YAML, guardar
-3. Alerts → New → source=saved_search, threshold=umbral,
-   threshold_type=above, interval=cada N minutos, channel=webhook
+No tienen canal de notificación configurado: se ven en Dashboards → Alerting.
+Para notificar por Slack/email, crear un channel en Notifications y añadir un
+bloque `actions` al trigger en `setup_alerts.py`.
 
-## Query syntax: LogQL → HyperDX search
+## Correlación entre señales
 
-| LogQL | HyperDX search |
+Tres identificadores, tres alcances:
+
+| Campo | Alcance | Sirve para |
+|---|---|---|
+| `transaction_id` | navegador → API → POS | Reconstruir una sesión de usuario de punta a punta |
+| `trace_id` | dentro del backend | Saltar de un log al waterfall en Trace Analytics |
+| `span_id` | una operación | Ubicar el punto exacto dentro de la traza |
+
+En Discover, copiar el `trace_id` de una línea y pegarlo en Trace Analytics
+abre la traza completa de esa petición.
+
+## Sintaxis de consulta: LogQL → DQL
+
+Los dashboards viejos usaban LogQL (Grafana/Loki). El equivalente en
+Dashboards Query Language:
+
+| LogQL | DQL (Discover) |
 |---|---|
-| `{service="X"}` | `service:X` |
-| `{service=~"X\|Y"}` | `service:/X\|Y/` |
-| `{service!="X"}` | `NOT service:X` |
-| `{env=~"$env"}` | `env:$env` (variable) |
-| `\| json \| field="X"` | `field:"X"` (los atributos ya están parseados por el SDK) |
-| `sum(rate(…[5m]))` | chart de tipo time con `aggFn=count` y `groupBy=service` |
-| `quantile_over_time(0.95, …)` | chart de tipo time con `aggFn=p95` |
-| `count_over_time(…[5m])` | chart de tipo number con `aggFn=count` |
-| `topk(10, sum by (route) (…))` | chart de tipo table con `groupBy=route` |
+| `{service="glamour-api"}` | `service:glamour-api` |
+| `{service=~"glamour-(api\|pos)"}` | `service:(glamour-api or glamour-pos)` |
+| `{service!="glamour-api"}` | `not service:glamour-api` |
+| `\| json \| status=500` | `status:500` |
+| `status >= 400` | `status >= 400` |
+| `count_over_time(…[5m])` | panel de métrica con `Count` + rango de 5m |
+| `quantile_over_time(0.95, …)` | agregación `Percentiles` sobre `duration_ms` |
+| `topk(10, sum by (route) …)` | tabla con bucket `terms` sobre `route`, size 10 |
 
-Los atributos del SDK OTel están en `LogAttributes` (un `Map(String,
-String)` en ClickHouse). Para queries SQL directas:
+## Campos del índice
 
-```sql
-SELECT Timestamp, ServiceName, Body, LogAttributes
-FROM otel_logs
-WHERE Timestamp > now() - INTERVAL 1 HOUR
-  AND ServiceName = 'glamour-api'
-  AND LogAttributes['level'] = 'error'
-ORDER BY Timestamp DESC
-LIMIT 100;
-```
+`logs-glamour-*` (mapping en `opensearch/index-templates/logs-glamour.json`):
 
-## Comandos útiles
+- Identidad: `service`, `env`, `release`, `host`, `component`, `level`
+- HTTP: `route`, `method`, `url`, `status`, `duration_ms`, `response_time_ms`,
+  `bytes_sent`, `request_size`, `user_agent`, `referer`, `content_type`, `ip`
+- Correlación: `transaction_id`, `session_id`, `trace_id`, `span_id`
+- PII: `pii_redactions`, `pii_redaction_kinds`, `pii_email_matches`,
+  `pii_card_matches`, `pii_key_matches`
+
+Retención: **7 días** vía política ISM `glamour-logs-retention` (equivale al
+`ttl:168h` que tenía el exporter de ClickHouse). Prometheus retiene 7 días también.
+
+## Redacción de PII
+
+Tres barreras independientes, todas con los mismos patrones:
+
+1. Navegador — `storefront-next/src/lib/logger.js`
+2. Backend — `glamour-go/pkg/observability/pii.go`
+3. Pipeline — transform `redact` de `vector/vector.yaml`
+
+Emails y tarjetas se sustituyen por `[REDACTED]`; las claves sensibles
+(`password`, `token`, `secret`, `session_id`…) se eliminan enteras.
+`transaction_id`, `service` y `level` están exentos: son claves de correlación.
+
+**Si cambian los patrones hay que cambiarlos en los tres sitios.**
+
+Una tarjeta redactada siempre es un bug: significa que un número de tarjeta
+llegó a la capa de logs. La alerta `pii-card-redaction-spike` dispara con una sola.
+
+## Diagnóstico
 
 ```bash
-# Health check
-./ops/start.sh health
+# Salud del cluster y de los componentes
+curl -s localhost:9200/_cluster/health | jq .status
+curl -s localhost:8686/health
+docker compose -f ops/observability/docker-compose.yml ps
 
-# Logs en vivo del API
-docker logs -f glamour-api
+# ¿Está entrando algo?
+curl -s 'localhost:9200/logs-glamour-*/_count'
+curl -s 'localhost:9200/otel-v1-apm-span-*/_count'
 
-# Query directa a ClickHouse
-curl "http://localhost:8123/" --data "SELECT count() FROM otel_logs WHERE ServiceName='glamour-api'"
+# Qué está haciendo Vector ahora mismo
+docker exec glamour-vector vector top --url http://localhost:8686/graphql
+docker exec glamour-vector vector tap --url http://localhost:8686/graphql redact
 
-# Listar dashboards via API
-curl "http://localhost:8000/dashboards" | jq '.[].name'
-
-# Listar alertas
-curl "http://localhost:8000/alerts" | jq '.[].name'
+# Métricas
+curl -s 'localhost:9090/api/v1/query?query=http_request_duration_seconds_count' | jq '.data.result | length'
 ```
 
-## Archivado
+### Gotchas conocidos
 
-`glamour-go/deploy/grafana/` se mantiene archivado como referencia de
-las queries LogQL originales. El provisioning de Grafana ya no se
-carga — el compose no incluye el servicio `grafana` ni `loki`.
+- **La imagen de Vector no trae `curl`, `wget` ni `nc`** — sólo bash. El
+  healthcheck usa el `/dev/tcp` de bash, invocando `bash -c` explícitamente
+  porque `CMD-SHELL` usa `sh` (dash), que no lo soporta.
+- **`api_version` del sink de OpenSearch**: sólo funciona `v7` +
+  `suppress_type_name: true`. Con `v8` Vector manda el content-type de
+  compatibilidad ES8 y OpenSearch responde **406**, que Vector reintenta en
+  bucle hasta atascar el sink. Con `v7` a secas manda `_type` y responde 400.
+  La deprecación de `suppress_type_name` es cosmética: es el único camino
+  que OpenSearch acepta.
+- **Precedencia de `service`**: en el transform `normalize` gana el atributo
+  del registro sobre el resource attribute. Los logs de los frontends viajan
+  reenviados por la API, cuyo resource dice `glamour-api`; si ganara el
+  resource, todos los logs de navegador quedarían mal etiquetados.
+- **La entrega es at-least-once.** Ante un timeout Vector reintenta el bulk.
+  El `_dedup_id` (hash SHA-256 del contenido, calculado en `redact`) hace que
+  el reintento sobrescriba en vez de duplicar.
+- **VRL rechaza el `??` redundante**: `.campo ?? fallback` no compila porque
+  un path nunca falla. Hay que usar un `if is_null(...)` explícito.

@@ -1,0 +1,13 @@
+{
+  "index_patterns": ["otel-v1-apm-span-*", "otel-v1-apm-service-map"],
+  "priority": 500,
+  "template": {
+    "settings": {
+      "number_of_replicas": 0
+    }
+  },
+  "_meta": {
+    "description": "Data Prepper crea sus índices de trazas con 1 réplica. En un cluster de un solo nodo esa réplica nunca se asigna y el cluster queda en 'yellow' para siempre. Priority 500 para ganar a las plantillas que instala el propio Data Prepper.",
+    "managed_by": "ops/observability/bootstrap.sh"
+  }
+}

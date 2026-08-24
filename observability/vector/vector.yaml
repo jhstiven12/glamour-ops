@@ -1,0 +1,210 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  Vector — pipeline único de GLAMOUR (proyecto open source de Datadog)
+#
+#  Logs:     OTLP (:4317 gRPC / :4318 HTTP) ─► normalize ─► redact ─► OpenSearch
+#  Métricas: scrape de /metrics de los backends Go ─► Prometheus (remote_write)
+#
+#  Las trazas NO pasan por aquí: van directas a Data Prepper (:21890), que
+#  produce el esquema `otel-v1-apm-span-*` que exige Trace Analytics.
+#
+#  Depurar en vivo:
+#    docker exec glamour-vector vector top --url http://localhost:8686/graphql
+#    docker exec glamour-vector vector tap --url http://localhost:8686/graphql redact
+# ═══════════════════════════════════════════════════════════════════════════
+
+data_dir: /var/lib/vector
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
+sources:
+  # Logs OTLP del backend Go (pkg/observability/otel.go). El endpoint
+  # :4318 es el mismo que ya usa OTEL_EXPORTER_OTLP_ENDPOINT — por eso el
+  # cambio de HyperDX a Vector no requiere tocar la config de la app.
+  otlp_logs:
+    type: opentelemetry
+    grpc:
+      address: 0.0.0.0:4317
+    http:
+      address: 0.0.0.0:4318
+      keepalive:
+        max_connection_age_secs: 300
+
+  # Métricas Prometheus que los backends YA exponen vía fiberprometheus
+  # (cmd/api/main.go, cmd/pos/main.go). host.docker.internal porque los
+  # binarios Go corren nativos en el host, no en Docker.
+  app_metrics:
+    type: prometheus_scrape
+    endpoints:
+      - http://host.docker.internal:6010/metrics
+      - http://host.docker.internal:6001/metrics
+    scrape_interval_secs: 15
+    scrape_timeout_secs: 10
+
+  # Salud del propio pipeline — reemplaza el dashboard "Loki Sink Health".
+  vector_internal:
+    type: internal_metrics
+
+transforms:
+  # ── 1. Normalizar la forma OTel a un documento plano ────────────────────
+  #
+  # El sink de Go manda cada campo del entry como atributo OTel
+  # (otel.go:264-269) y service/env/release/host como resource attributes
+  # (otel.go:157-163). Aquí se aplanan ambos al root del documento para que
+  # Discover y las agregaciones trabajen con campos de primer nivel.
+  normalize:
+    type: remap
+    inputs: [otlp_logs.logs]
+    source: |
+      attrs = object(.attributes) ?? {}
+      res   = object(.resources)  ?? {}
+
+      # Los atributos por-registro pasan al root (route, status, duration_ms,
+      # transaction_id, …). El root gana ante una colisión de nombres.
+      . = merge(attrs, .)
+
+      # Campos canónicos. OJO CON LA PRECEDENCIA: gana el atributo del
+      # registro y sólo se cae al resource attribute si no viene.
+      #
+      # Es imprescindible que sea en ese orden: los logs de los frontends
+      # (storefront-next, admin-panel, pos-frontend) se envían a
+      # POST /api/v1/logs y la API los reenvía por SU propio LoggerProvider,
+      # cuyo resource dice service.name=glamour-api. Si el resource ganara,
+      # todos los logs de navegador quedarían etiquetados como glamour-api
+      # y el desglose por servicio sería mentira.
+      # (VRL rechaza `.campo ?? fallback` porque un path nunca falla, de ahí
+      # el if explícito en vez de una coalescencia.)
+      svc = .service
+      if is_null(svc) { svc = get(res, ["service.name"]) ?? null }
+      .service = string(svc) ?? "unknown"
+
+      environment = .env
+      if is_null(environment) { environment = get(res, ["deployment.environment"]) ?? null }
+      .env = string(environment) ?? "development"
+
+      rel = .release
+      if is_null(rel) { rel = get(res, ["service.version"]) ?? null }
+      .release = string(rel) ?? "dev"
+
+      .host = string(get(res, ["host.name"]) ?? "") ?? ""
+
+      # severity_text es la fuente de verdad del nivel; `level` viaja además
+      # como atributo (otel.go:260-263) y se usa como respaldo.
+      .level = downcase(string(.severity_text) ?? string(.level) ?? "info")
+
+      # Ruido de la envoltura OTel que no aporta en Discover.
+      del(.attributes)
+      del(.resources)
+      del(.severity_number)
+      del(.severity_text)
+      del(.dropped_attributes_count)
+      del(.flags)
+      del(.observed_timestamp)
+      del(.source_type)
+      # `scope` es el instrumentation scope de OTel: siempre repite el nombre
+      # del servicio, que ya está en .service.
+      del(.scope)
+
+      # trace_id / span_id se conservan: son el puente log → traza
+      # (se rellenan a partir de la Fase 4). Vector los entrega vacíos
+      # cuando el registro no viene dentro de un span.
+      if is_null(.trace_id) || .trace_id == "" { del(.trace_id) }
+      if is_null(.span_id)  || .span_id  == "" { del(.span_id) }
+
+      # El sink de Go serializa los valores no primitivos a JSON
+      # (pkg/observability/otel.go, toLogAttribute), así que las listas
+      # llegan como el string '["email"]'. Sin este parseo, el panel de
+      # tipos de redacción agruparía por la cadena literal en vez de por
+      # cada tipo.
+      if is_string(.pii_redaction_kinds) {
+        parsed, err = parse_json(string!(.pii_redaction_kinds))
+        if err == null && is_array(parsed) { .pii_redaction_kinds = parsed }
+      }
+
+  # ── 2. Redacción de PII (tercera barrera) ───────────────────────────────
+  #
+  # Ya redactan el browser (storefront-next/src/lib/logger.js) y el backend
+  # (pkg/observability/pii.go). Este paso es defensa en profundidad: cubre
+  # cualquier productor que se salte las dos anteriores. Los patrones son
+  # espejo de pii.go:17-27 — si cambian allí, cambiar aquí.
+  redact:
+    type: remap
+    inputs: [normalize]
+    source: |
+      sensitive = r'(?i)(password|token|pin|authorization|cookie|secret|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|session[-_]?id|csrf)'
+      email     = r'(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}'
+      card      = r'\b(?:\d{13,19}|\d{4}[ \-]\d{4}[ \-]\d{4}[ \-]\d{4}|\d{4}[ \-]\d{6}[ \-]\d{5})\b'
+
+      # Claves sensibles: se eliminan enteras. transaction_id/service/level
+      # están exentas — son las claves de correlación (pii.go:29-33).
+      keep = ["transaction_id", "service", "level"]
+      . = filter(.) -> |key, _value| {
+        includes(keep, key) || !match(key, sensitive)
+      }
+
+      # Valores que parecen email o tarjeta: se reemplazan.
+      . = map_values(.) -> |value| {
+        if is_string(value) {
+          replace(replace(string!(value), email, "[REDACTED]"), card, "[REDACTED]")
+        } else {
+          value
+        }
+      }
+
+      # ── Idempotencia de la entrega ────────────────────────────────────
+      # El sink es at-least-once: ante un timeout Vector reintenta el bulk,
+      # y si OpenSearch ya lo había indexado el documento se duplica (se
+      # llegaron a ver 9 copias del mismo request). Con un _id derivado del
+      # contenido, el reintento sobrescribe en vez de insertar.
+      # Colisión real es inaceptablemente improbable: timestamp tiene
+      # precisión de nanosegundos y transaction_id es único por request.
+      ._dedup_id = sha2(encode_json(.), variant: "SHA-256")
+
+sinks:
+  opensearch_logs:
+    type: elasticsearch
+    inputs: [redact]
+    endpoints: ["http://opensearch:9200"]
+    # OpenSearch 2.x sólo acepta esta combinación exacta. Verificado contra
+    # el _bulk del cluster:
+    #   api_version: v8  → 406, Vector manda
+    #     "Content-Type: application/vnd.elasticsearch+x-ndjson; compatible-with=8"
+    #     que OpenSearch no soporta. Peor aún, Vector reintenta el 406 en
+    #     bucle: el sink se atasca y deja de drenar el buffer.
+    #   api_version: v7 sin suppress_type_name → 400,
+    #     "Action/metadata line [1] contains an unknown parameter [_type]".
+    #   api_version: v7 + suppress_type_name → 200 ✓
+    api_version: v7
+    suppress_type_name: true
+    mode: bulk
+    bulk:
+      index: "logs-glamour-%Y.%m.%d"
+      action: index
+    # _id determinista (ver transform redact): convierte cada reintento en un
+    # overwrite idempotente en lugar de un documento nuevo.
+    id_key: _dedup_id
+    # Lotes chicos y timeout amplio: un bulk que tarda más que el timeout se
+    # reintenta aunque OpenSearch ya lo haya indexado, que es justo el
+    # escenario que producía duplicados.
+    batch:
+      max_events: 500
+      timeout_secs: 5
+    request:
+      timeout_secs: 30
+      retry_attempts: 5
+    healthcheck:
+      enabled: true
+    # Buffer en disco: si OpenSearch se cae, los logs esperan en vez de
+    # perderse. drop_newest evita que Vector consuma RAM sin límite.
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: drop_newest
+
+  prometheus_write:
+    type: prometheus_remote_write
+    inputs: [app_metrics, vector_internal]
+    endpoint: http://prometheus:9090/api/v1/write
+    healthcheck:
+      enabled: false
