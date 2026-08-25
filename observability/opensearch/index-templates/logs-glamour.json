@@ -157,6 +157,12 @@
               "ignore_above": 256
             }
           }
+        },
+        "branch_name": {
+          "type": "keyword"
+        },
+        "cashier_name": {
+          "type": "keyword"
         }
       }
     }

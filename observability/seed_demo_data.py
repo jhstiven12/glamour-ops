@@ -168,8 +168,12 @@ def make_doc(ts, service):
 # POST /sales no es contar ventas. Estos eventos imitan los que emite el
 # backend (component="business") para poder validar el panel con volumen.
 
-SUCURSALES = [("sucursal-1", 55), ("sucursal-2", 45)]   # GARAGOA, GUATEQUE
+# (slug, nombre visible, peso). El slug filtra de forma estable; el nombre es
+# lo que se muestra en las gráficas — "sucursal-1" no le dice nada a nadie.
+SUCURSALES = [("sucursal-1", "GARAGOA", 55), ("sucursal-2", "GUATEQUE", 45)]
 PAGOS_POS = [("cash", 55), ("card", 33), ("transfer", 12)]
+# Nombres de cajero: en el ranking un ObjectID no identifica a nadie.
+CAJEROS = ["Ana Rodríguez", "Luis Prieto", "Marcela Gómez", "Diego Cárdenas", "Sofía Ruiz"]
 PAGOS_WEB = [("wompi", 78), ("mercadopago", 22)]
 
 # Ticket típico: la mayoría de compras son de 1-3 unidades de 20-90 mil COP.
@@ -200,12 +204,15 @@ def make_pos_sale(ts):
         "event": "pos_sale_void" if anulada else "pos_sale",
         "message": "pos_sale_void" if anulada else "pos_sale",
         "channel": "pos",
-        "branch": pick(SUCURSALES),
+        **dict(zip(("branch", "branch_name"),
+                   random.choices([(s_, n) for s_, n, _ in SUCURSALES],
+                                  weights=[w for _, _, w in SUCURSALES], k=1)[0])),
         "order_id": hex_id(24),
         "order_number": f"POS-{ts:%Y%m}-{random.randint(1, 9999):05d}",
         "order_status": "voided" if anulada else "completed",
         "payment_method": pick(PAGOS_POS),
         "cashier": hex_id(24),
+        "cashier_name": random.choice(CAJEROS),
         "total": total, "subtotal": subtotal, "discount": descuento,
         "item_count": unidades, "line_count": lineas,
         **({"void_reason": random.choice(["error de cobro", "cliente desistió", "producto equivocado"])} if anulada else {}),
@@ -229,7 +236,8 @@ def make_online_order(ts):
         "message": "order_paid" if pagado else "order_created",
         "channel": "online",
         # Sin sucursal a propósito: un pedido web no tiene punto de venta.
-        # El panel debe mostrarlo como canal aparte, no inventarle una.
+        # Se etiqueta como canal para que aparezca junto al POS en las gráficas.
+        "branch_name": "Tienda online",
         "order_id": hex_id(24),
         "order_status": "paid" if pagado else "pending",
         "payment_method": pick(PAGOS_WEB),
