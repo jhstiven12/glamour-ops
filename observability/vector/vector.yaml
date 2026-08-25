@@ -184,19 +184,30 @@ sinks:
     # _id determinista (ver transform redact): convierte cada reintento en un
     # overwrite idempotente en lugar de un documento nuevo.
     id_key: _dedup_id
-    # Lotes chicos y timeout amplio: un bulk que tarda más que el timeout se
-    # reintenta aunque OpenSearch ya lo haya indexado, que es justo el
-    # escenario que producía duplicados.
+    # Lotes acotados y timeout amplio: un bulk que tarde más que el timeout
+    # se reintenta aunque OpenSearch ya lo haya indexado — de ahí que el
+    # id_key sea imprescindible para que el reintento no duplique.
     batch:
       max_events: 500
       timeout_secs: 5
     request:
       timeout_secs: 30
       retry_attempts: 5
+      # Concurrencia fija en vez de la "adaptive" por defecto, que empuja
+      # hasta degradar la latencia: innecesario contra un OpenSearch de un
+      # solo nodo con 1g de heap.
+      concurrency: 2
     healthcheck:
       enabled: true
     # Buffer en disco: si OpenSearch se cae, los logs esperan en vez de
     # perderse. drop_newest evita que Vector consuma RAM sin límite.
+    # Buffer en disco: si OpenSearch se cae, los logs esperan en vez de
+    # perderse. drop_newest evita que Vector consuma RAM sin límite.
+    #
+    # Este buffer llegó a parecer el culpable de que el sink no drenara,
+    # pero la causa real estaba en OpenSearch: con `http.compression`
+    # activa fallaba al codificar la respuesta del bulk y cerraba el canal
+    # (ver docker-compose.yml). El buffer sólo hacía visible el atasco.
     buffer:
       type: disk
       max_size: 268435488

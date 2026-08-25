@@ -158,6 +158,19 @@ Emails y tarjetas se sustituyen por `[REDACTED]`; las claves sensibles
 Una tarjeta redactada siempre es un bug: significa que un número de tarjeta
 llegó a la capa de logs. La alerta `pii-card-redaction-spike` dispara con una sola.
 
+### Falso positivo conocido en el patrón de tarjeta
+
+El patrón `\d{13,19}` no valida Luhn, así que captura cualquier secuencia
+larga de dígitos. En concreto marca el `metric_id` de los Core Web Vitals
+(`v4-1787541240000-8481449704419`: sus dos segmentos son de 13 dígitos), con
+dos efectos: el `metric_id` se destruye y la alerta de tarjetas dispararía en
+cada carga de página.
+
+Por eso `pii-card-redaction-spike` excluye los eventos `web_vital`. La solución
+de fondo es añadir validación Luhn en `glamour-go/pkg/observability/pii.go` y
+replicarla en `vector/vector.yaml` y `storefront-next/src/lib/logger.js`; hecho
+eso, la exclusión sobra.
+
 ## Diagnóstico
 
 ```bash
@@ -193,6 +206,19 @@ curl -s 'localhost:9090/api/v1/query?query=http_request_duration_seconds_count' 
   del registro sobre el resource attribute. Los logs de los frontends viajan
   reenviados por la API, cuyo resource dice `glamour-api`; si ganara el
   resource, todos los logs de navegador quedarían mal etiquetados.
+- **`http.compression` de OpenSearch tiene que ir DESACTIVADA.** Con el valor
+  por defecto, OpenSearch indexa el bulk de Vector pero falla al codificar la
+  respuesta y cierra el canal:
+
+  ```
+  Failed to initialize a channel. Closing: [id: 0x…, L:embedded - R:embedded]
+  EncoderException: java.nio.channels.ClosedChannelException
+  ```
+
+  Vector nunca recibe el 200, agota el timeout y reintenta en bucle: el sink
+  deja de drenar y **se pierden logs** (medido: 100 peticiones → 36 indexadas).
+  Con `http.compression=false` la entrega es exacta (150/150, 0 timeouts).
+  El síntoma engaña — parece un problema de Vector o del buffer, y no lo es.
 - **La entrega es at-least-once.** Ante un timeout Vector reintenta el bulk.
   El `_dedup_id` (hash SHA-256 del contenido, calculado en `redact`) hace que
   el reintento sobrescriba en vez de duplicar.

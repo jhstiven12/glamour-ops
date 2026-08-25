@@ -43,6 +43,15 @@ services:
       - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g
       - DISABLE_SECURITY_PLUGIN=true
       - DISABLE_INSTALL_DEMO_CONFIG=true
+      # Compresión HTTP DESACTIVADA a propósito. Con ella activa (default),
+      # el codec de respuesta de Netty falla contra las peticiones del sink
+      # de Vector: OpenSearch indexa el bulk pero revienta al codificar la
+      # respuesta y cierra el canal —
+      #   "Failed to initialize a channel. Closing"
+      #   "EncoderException: ClosedChannelException"
+      # Vector nunca recibe el 200, agota el timeout y reintenta en bucle,
+      # con lo que el pipeline deja de drenar y se pierden logs.
+      - http.compression=false
     ulimits:
       memlock: { soft: -1, hard: -1 }
       nofile: { soft: 65536, hard: 65536 }
