@@ -200,6 +200,73 @@ create_index_pattern() {
 create_index_pattern "logs-glamour-*" "timestamp"
 create_index_pattern "otel-v1-apm-span-*" "startTime"
 
+
+# ── 6. Refrescar la lista de campos de los index patterns ──────────────────
+#
+# OSD guarda en el saved object una COPIA de los campos del índice. Añadir un
+# campo al mapping no la actualiza: los paneles que lo usen fallan con
+# "Could not locate that index-pattern-field (id: …)". Pasa cada vez que se
+# añade un campo nuevo (p. ej. los de eventos de negocio), así que el refresco
+# va aquí y no en un paso manual que se olvida.
+step "Refrescando campos de los index patterns"
+refrescar_campos() {
+  local patron=$1
+
+  local id
+  id=$(curl -sS -G "${OSD_URL}/api/saved_objects/_find" \
+        --data-urlencode 'type=index-pattern' --data-urlencode 'per_page=1000' 2>/dev/null \
+      | PATRON="$patron" python3 -c '
+import json, os, sys
+try:
+    objs = json.load(sys.stdin).get("saved_objects", [])
+except Exception:
+    sys.exit(0)
+want = os.environ["PATRON"]
+for o in objs:
+    if o.get("attributes", {}).get("title") == want:
+        print(o["id"]); break
+')
+  if [[ -z "$id" ]]; then
+    warn "index pattern ${patron} no existe todavía"
+    return 0
+  fi
+
+  # Lista de campos derivada del mapping actual del índice.
+  local campos
+  campos=$(curl -sS -G "${OSD_URL}/api/index_patterns/_fields_for_wildcard" \
+            --data-urlencode "pattern=${patron}" \
+            --data-urlencode 'meta_fields=_source' --data-urlencode 'meta_fields=_id' \
+            --data-urlencode 'meta_fields=_type' --data-urlencode 'meta_fields=_index' \
+            --data-urlencode 'meta_fields=_score' 2>/dev/null \
+          | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["fields"]))' 2>/dev/null)
+  if [[ -z "$campos" ]]; then
+    warn "no se pudo leer el mapping de ${patron} (¿aún sin índices?)"
+    return 0
+  fi
+
+  local n
+  n=$(echo "$campos" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+
+  local code
+  code=$(python3 -c '
+import json, sys
+print(json.dumps({"attributes": {"fields": sys.stdin.read()}}))
+' <<< "$campos" | curl -sS -o /tmp/bootstrap-resp.json -w '%{http_code}' \
+      -X PUT "${OSD_URL}/api/saved_objects/index-pattern/${id}" \
+      -H 'Content-Type: application/json' -H 'osd-xsrf: true' --data-binary @- 2>/dev/null)
+
+  if [[ "$code" =~ ^2 ]]; then
+    ok "${patron}: ${n} campos"
+  else
+    err "${patron}: no se pudo refrescar (HTTP $code)"
+    echo -e "    ${C_GRAY}$(head -c 300 /tmp/bootstrap-resp.json)${N}"
+    (( FAILURES++ ))
+  fi
+}
+
+refrescar_campos "logs-glamour-*"
+refrescar_campos "otel-v1-apm-span-*"
+
 # ── Resumen ────────────────────────────────────────────────────────────────
 echo
 if (( FAILURES == 0 )); then

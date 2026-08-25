@@ -150,13 +150,20 @@
           "type": "integer"
         },
         "event": {
-          "type": "keyword"
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
         }
       }
     }
   },
   "_meta": {
     "description": "Logs de GLAMOUR ingeridos por Vector desde OTLP. Incluye eventos de negocio (component=business) con canal, sucursal y totales, además de los logs HTTP.",
-    "managed_by": "ops/observability/bootstrap.sh"
+    "managed_by": "ops/observability/bootstrap.sh",
+    "nota_event": "`event` va como text+keyword, no keyword a secas: los índices ya creados lo tienen así por mapeo dinámico (viene del storefront) y declararlo distinto provocaría un conflicto de tipos entre índices del mismo patrón, que OSD marca y deja el campo inservible para agregar. Para agrupar por evento, usar event.keyword."
   }
 }
