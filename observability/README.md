@@ -88,6 +88,28 @@ Checkout y Pagos · POS
 Se descartó el dashboard `glamour-sink`: medía el circuit breaker del sink
 Loki, que ya no existe. Su reemplazo es la alerta `log-pipeline-silent`.
 
+### Poblarlos con datos
+
+Los paneles de agregación necesitan volumen repartido en el tiempo para decir
+algo; con el tráfico que uno genera a mano se ven como un pico único.
+
+```bash
+python3 ops/observability/seed_demo_data.py --hours 48   # sembrar historia
+python3 ops/observability/seed_demo_data.py --purge      # borrarla
+```
+
+Todo lo sembrado lleva `synthetic: true`, así que se distingue del tráfico
+real y se puede purgar sin tocarlo. En Discover, para ver sólo lo real:
+
+```
+not synthetic:true
+```
+
+Las distribuciones imitan las reales — mayoría de 2xx, minoría de errores,
+latencias sesgadas a la derecha y una curva con forma de jornada laboral —
+pero **son datos falsos**: no sirven para sacar conclusiones de negocio, sólo
+para comprobar que los dashboards funcionan.
+
 ## Alertas
 
 11 monitors creados por `setup_alerts.py` en el plugin de Alerting. Este paso
@@ -170,6 +192,44 @@ Por eso `pii-card-redaction-spike` excluye los eventos `web_vital`. La solución
 de fondo es añadir validación Luhn en `glamour-go/pkg/observability/pii.go` y
 replicarla en `vector/vector.yaml` y `storefront-next/src/lib/logger.js`; hecho
 eso, la exclusión sobra.
+
+## Límites conocidos y pruebas de carga
+
+Medido en junio de 2026 contra el stack anterior (Loki), con
+`ops/loadtest/main.go` — un load tester en Go sin dependencias. El endpoint
+y el sink no han cambiado desde entonces, así que las cifras siguen valiendo
+como referencia; el backend de destino sí cambió.
+
+**`POST /api/v1/logs` bajo carga** (15s por escalón, desde una sola IP):
+
+| Rate | 2xx | 429 | 5xx | p99 |
+|---|---|---|---|---|
+| 50 RPS | 62.8% | 37.2% | 0% | 3ms |
+| 200 RPS | 29.7% | 70.3% | 0% | 3ms |
+| 500 RPS | 12.0% | 88.0% | 0% | 13ms |
+
+- Los 429 son el rate limit intencional: **60 RPS por IP con burst 10**
+  (`internal/handler/api/ratelimit.go`). Desde una sola IP es lo esperado.
+- **Cero 5xx en todos los escalones**: el handler nunca falla bajo carga.
+- Memoria del API: 4 MB → 40 MB a 200 RPS, y ahí se estabiliza. No es un
+  leak: el buffer del sink está capeado en `Batch*2`.
+- En producción, con varias IPs detrás de NAT, conviene subir el límite a
+  ~200 RPS. Para más throughput, subir `Batch`/`Interval` del sink
+  (hoy 100 / 2s) reduce las peticiones al upstream.
+
+**Circuit breaker del sink** (probado matando el backend de logs):
+
+- La API sigue respondiendo 200 a `POST /api/v1/logs`: el sink es asíncrono
+  y nunca bloquea la petición del usuario.
+- Tras 5 fallos consecutivos el circuito abre y `Enqueue` empieza a
+  descartar. El contador de drops sube pero el buffer no crece — sin panics
+  ni crashes.
+- Al volver el backend, el circuito cierra solo tras `cooldown` (30s) +
+  `Interval` (2s), sin reiniciar la API. Para recuperación más rápida en
+  producción, bajar el cooldown.
+
+**OWASP ZAP baseline** sobre `/api/v1/health`: 0 hallazgos de severidad
+alta, media o baja; 65 PASS y 2 WARN que son falsos positivos del scanner.
 
 ## Diagnóstico
 

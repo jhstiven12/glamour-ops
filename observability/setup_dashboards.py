@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Crea los dashboards de GLAMOUR en OpenSearch Dashboards.
 
-Reemplaza los 10 dashboards de Grafana (_archived/grafana-legacy/) y los que
+Reemplaza los 10 dashboards de Grafana (ya eliminados) y los que
 quedaron a medias en HyperDX, donde eran tiles de tipo `search` en vez de
 agregaciones reales — el README del stack viejo lo admitía: "el JSON de
 Grafana no mapea 1:1 al schema de HyperDX v2".

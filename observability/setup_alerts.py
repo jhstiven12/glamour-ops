@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Crea los monitors de OpenSearch Alerting a partir de las alertas legacy.
+"""Crea los monitors de OpenSearch Alerting.
 
-Traduce ops/observability/alerts/legacy-grafana.yaml (que a su vez venía de
-las reglas de Grafana) a monitors del plugin `_plugins/_alerting`.
+Los umbrales vienen de las 11 reglas de Grafana originales, que pasaron por
+HyperDX sin llegar a crearse nunca. Aquí son la fuente de verdad: la lista
+ALERTAS de este archivo reemplaza al YAML de referencia que se arrastraba.
 
 Este paso era imposible en HyperDX: su API self-hosted devolvía 500 en
 POST /saved-search, así que las 11 alertas quedaron sólo documentadas y
