@@ -35,6 +35,10 @@ def avg(field):
     return {"type": "avg", "params": {"field": field}}
 
 
+def suma(field):
+    return {"type": "sum", "params": {"field": field}}
+
+
 def pctl(field, pct):
     return {"type": "percentiles", "params": {"field": field, "percents": [pct]}}
 
@@ -408,6 +412,51 @@ def build_all(index_id):
             histogram_vis("gl-po-4", "Actividad POS", index_id, "service:glamour-pos", "status"),
             table_vis("gl-po-5", "Rutas POS", index_id, "route", "service:glamour-pos", 20,
                       [avg("duration_ms")]),
+        ],
+    ))
+
+    # 10. Pedidos — ecommerce vs POS, segmentado por punto de venta
+    #
+    # Se alimenta de los eventos de negocio (component:business) que emiten los
+    # backends, NO de los logs HTTP: contar peticiones a POST /sales no es
+    # contar ventas — un reintento, un 500 o una venta rechazada golpean la
+    # misma ruta. Ver pkg/observability/business.go.
+    D.append((
+        "pedidos", "GLAMOUR — Pedidos por Canal y Sucursal",
+        "Ventas de caja y pedidos online. El POS se segmenta por punto de "
+        "venta; los pedidos web no tienen sucursal por definición.",
+        [
+            metric_vis("gl-pd-1", "Ventas POS", index_id, "component:business and event:pos_sale"),
+            metric_vis("gl-pd-2", "Pedidos online pagados", index_id, "component:business and event:order_paid"),
+            metric_vis("gl-pd-3", "Ingresos POS (COP)", index_id,
+                       "component:business and event:pos_sale", suma("total")),
+            metric_vis("gl-pd-4", "Ingresos online (COP)", index_id,
+                       "component:business and event:order_paid", suma("total")),
+            metric_vis("gl-pd-5", "Ticket promedio POS", index_id,
+                       "component:business and event:pos_sale", avg("total")),
+            metric_vis("gl-pd-6", "Ventas anuladas", index_id, "component:business and event:pos_sale_void"),
+
+            pie_vis("gl-pd-7", "Reparto por canal", index_id, "channel",
+                    "component:business and (event:pos_sale or event:order_paid)"),
+            pie_vis("gl-pd-8", "Ventas POS por punto de venta", index_id, "branch",
+                    "component:business and event:pos_sale"),
+
+            histogram_vis("gl-pd-9", "Ventas POS en el tiempo, por sucursal", index_id,
+                          "component:business and event:pos_sale", "branch"),
+            histogram_vis("gl-pd-10", "Pedidos por canal en el tiempo", index_id,
+                          "component:business and (event:pos_sale or event:order_paid)", "channel"),
+            histogram_vis("gl-pd-11", "Ingresos por sucursal (COP)", index_id,
+                          "component:business and event:pos_sale", "branch", suma("total")),
+
+            table_vis("gl-pd-12", "Resumen por punto de venta", index_id, "branch",
+                      "component:business and event:pos_sale", 10,
+                      [suma("total"), avg("total"), suma("item_count")]),
+            table_vis("gl-pd-13", "Medios de pago", index_id, "payment_method",
+                      "component:business and (event:pos_sale or event:order_paid)", 10,
+                      [suma("total")]),
+            table_vis("gl-pd-14", "Cajeros por volumen", index_id, "cashier",
+                      "component:business and event:pos_sale", 10,
+                      [suma("total"), avg("total")]),
         ],
     ))
 

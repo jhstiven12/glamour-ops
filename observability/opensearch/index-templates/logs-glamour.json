@@ -1,5 +1,7 @@
 {
-  "index_patterns": ["logs-glamour-*"],
+  "index_patterns": [
+    "logs-glamour-*"
+  ],
   "priority": 200,
   "template": {
     "settings": {
@@ -10,46 +12,151 @@
     "mappings": {
       "dynamic": true,
       "properties": {
-        "timestamp":       { "type": "date" },
-        "message":         { "type": "text" },
-
-        "service":         { "type": "keyword" },
-        "level":           { "type": "keyword" },
-        "component":       { "type": "keyword" },
-        "env":             { "type": "keyword" },
-        "release":         { "type": "keyword" },
-        "host":            { "type": "keyword" },
-
-        "route":           { "type": "keyword" },
-        "method":          { "type": "keyword" },
-        "url":             { "type": "keyword", "ignore_above": 2048 },
-        "status":          { "type": "integer" },
-        "duration_ms":     { "type": "long" },
-        "response_time_ms":{ "type": "float" },
-        "bytes_sent":      { "type": "long" },
-        "request_size":    { "type": "long" },
-
-        "transaction_id":  { "type": "keyword" },
-        "session_id":      { "type": "keyword" },
-        "user_id_hash":    { "type": "keyword" },
-        "trace_id":        { "type": "keyword" },
-        "span_id":         { "type": "keyword" },
-
-        "ip":              { "type": "ip", "ignore_malformed": true },
-        "user_agent":      { "type": "keyword", "ignore_above": 256 },
-        "referer":         { "type": "keyword", "ignore_above": 256 },
-        "content_type":    { "type": "keyword" },
-
-        "pii_redactions":      { "type": "integer" },
-        "pii_redaction_kinds": { "type": "keyword" },
-        "pii_email_matches":   { "type": "integer" },
-        "pii_card_matches":    { "type": "integer" },
-        "pii_key_matches":     { "type": "integer" }
+        "timestamp": {
+          "type": "date"
+        },
+        "message": {
+          "type": "text"
+        },
+        "service": {
+          "type": "keyword"
+        },
+        "level": {
+          "type": "keyword"
+        },
+        "component": {
+          "type": "keyword"
+        },
+        "env": {
+          "type": "keyword"
+        },
+        "release": {
+          "type": "keyword"
+        },
+        "host": {
+          "type": "keyword"
+        },
+        "route": {
+          "type": "keyword"
+        },
+        "method": {
+          "type": "keyword"
+        },
+        "url": {
+          "type": "keyword",
+          "ignore_above": 2048
+        },
+        "status": {
+          "type": "integer"
+        },
+        "duration_ms": {
+          "type": "long"
+        },
+        "response_time_ms": {
+          "type": "float"
+        },
+        "bytes_sent": {
+          "type": "long"
+        },
+        "request_size": {
+          "type": "long"
+        },
+        "transaction_id": {
+          "type": "keyword"
+        },
+        "session_id": {
+          "type": "keyword"
+        },
+        "user_id_hash": {
+          "type": "keyword"
+        },
+        "trace_id": {
+          "type": "keyword"
+        },
+        "span_id": {
+          "type": "keyword"
+        },
+        "ip": {
+          "type": "ip",
+          "ignore_malformed": true
+        },
+        "user_agent": {
+          "type": "keyword",
+          "ignore_above": 256
+        },
+        "referer": {
+          "type": "keyword",
+          "ignore_above": 256
+        },
+        "content_type": {
+          "type": "keyword"
+        },
+        "pii_redactions": {
+          "type": "integer"
+        },
+        "pii_redaction_kinds": {
+          "type": "keyword"
+        },
+        "pii_email_matches": {
+          "type": "integer"
+        },
+        "pii_card_matches": {
+          "type": "integer"
+        },
+        "pii_key_matches": {
+          "type": "integer"
+        },
+        "channel": {
+          "type": "keyword"
+        },
+        "branch": {
+          "type": "keyword"
+        },
+        "order_id": {
+          "type": "keyword"
+        },
+        "order_number": {
+          "type": "keyword"
+        },
+        "order_status": {
+          "type": "keyword"
+        },
+        "payment_method": {
+          "type": "keyword"
+        },
+        "cashier": {
+          "type": "keyword"
+        },
+        "customer_ref": {
+          "type": "keyword"
+        },
+        "void_reason": {
+          "type": "keyword",
+          "ignore_above": 256
+        },
+        "total": {
+          "type": "double"
+        },
+        "subtotal": {
+          "type": "double"
+        },
+        "discount": {
+          "type": "double"
+        },
+        "item_count": {
+          "type": "integer"
+        },
+        "line_count": {
+          "type": "integer"
+        },
+        "event": {
+          "type": "keyword"
+        }
       }
     }
   },
   "_meta": {
-    "description": "Logs de GLAMOUR ingeridos por Vector desde OTLP. Campos derivados del entry de internal/middleware/logging.go y del handler de /api/v1/logs.",
+    "description": "Logs de GLAMOUR ingeridos por Vector desde OTLP. Incluye eventos de negocio (component=business) con canal, sucursal y totales, además de los logs HTTP.",
     "managed_by": "ops/observability/bootstrap.sh"
   }
 }

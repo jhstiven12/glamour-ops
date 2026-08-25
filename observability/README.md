@@ -78,12 +78,12 @@ igual que Redis y Meilisearch en local. No usar esta configuración en producci�
 
 ## Dashboards
 
-9 dashboards creados por `setup_dashboards.py`, todos con agregaciones reales
+10 dashboards creados por `setup_dashboards.py`, todos con agregaciones reales
 (los de HyperDX eran tiles de búsqueda que no agregaban nada):
 
 Command Center · Errores y Latencia · Requests y Códigos de Estado ·
 Servicios · Logs en Vivo · Auditoría de PII · Trazabilidad ·
-Checkout y Pagos · POS
+Checkout y Pagos · POS · **Pedidos por Canal y Sucursal**
 
 Se descartó el dashboard `glamour-sink`: medía el circuit breaker del sink
 Loki, que ya no existe. Su reemplazo es la alerta `log-pipeline-silent`.
@@ -119,6 +119,43 @@ era **imposible en HyperDX**: su API self-hosted devolvía 500 en
 No tienen canal de notificación configurado: se ven en Dashboards → Alerting.
 Para notificar por Slack/email, crear un channel en Notifications y añadir un
 bloque `actions` al trigger en `setup_alerts.py`.
+
+## Eventos de negocio
+
+Los logs HTTP dicen que alguien llamó a `POST /sales`; no dicen cuánto se
+vendió, en qué sucursal ni con qué medio de pago. **Contar peticiones no es
+contar ventas**: un reintento, un 500 o una venta rechazada golpean la misma
+ruta. Por eso los backends emiten eventos de negocio aparte
+(`glamour-go/pkg/observability/business.go`).
+
+Viajan por el mismo sink que el resto —un solo pipeline— pero marcados con
+`component: business`, así que se separan de los logs HTTP con un filtro y no
+ensucian los paneles de errores y latencia.
+
+| Evento | Origen | Cuándo |
+|---|---|---|
+| `pos_sale` | glamour-pos | Venta cerrada en caja |
+| `pos_sale_void` | glamour-pos | Venta de caja anulada |
+| `order_created` | glamour-api | Pedido online creado (aún sin pagar) |
+| `order_paid` | glamour-api | Pedido online confirmado por la pasarela |
+| `order_status` | glamour-api | Cualquier otra transición de estado |
+
+Campos: `channel` (online/pos), `branch` (punto de venta — **la clave de
+segmentación**), `total`, `subtotal`, `discount`, `item_count`, `line_count`,
+`payment_method`, `order_status`, `cashier`, `order_id`.
+
+Un pedido online **no tiene sucursal** por definición, así que `branch` viene
+vacío en ese canal. El panel lo trata como canal aparte en vez de inventarle
+un punto de venta.
+
+Es best-effort: si el sink está caído, la venta ya quedó registrada en Mongo y
+no pasa nada. La observabilidad nunca puede hacer fallar un cobro.
+
+Para consultar sólo negocio en Discover:
+
+```
+component:business
+```
 
 ## Correlación entre señales
 

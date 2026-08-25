@@ -161,6 +161,83 @@ def make_doc(ts, service):
     return doc
 
 
+
+# ── Eventos de negocio ─────────────────────────────────────────────────────
+#
+# Los logs HTTP no sirven para un panel de pedidos: contar peticiones a
+# POST /sales no es contar ventas. Estos eventos imitan los que emite el
+# backend (component="business") para poder validar el panel con volumen.
+
+SUCURSALES = [("sucursal-1", 55), ("sucursal-2", 45)]   # GARAGOA, GUATEQUE
+PAGOS_POS = [("cash", 55), ("card", 33), ("transfer", 12)]
+PAGOS_WEB = [("wompi", 78), ("mercadopago", 22)]
+
+# Ticket típico: la mayoría de compras son de 1-3 unidades de 20-90 mil COP.
+def _ticket():
+    lineas = random.choices([1, 2, 3, 4], weights=[52, 28, 14, 6], k=1)[0]
+    unidades, subtotal = 0, 0.0
+    for _ in range(lineas):
+        q = random.choices([1, 2, 3], weights=[75, 20, 5], k=1)[0]
+        precio = random.choice([18000, 25000, 32000, 45000, 58000, 79000, 92000])
+        unidades += q
+        subtotal += q * precio
+    return lineas, unidades, float(subtotal)
+
+
+def make_pos_sale(ts):
+    lineas, unidades, subtotal = _ticket()
+    # Un 12% lleva descuento; el resto va a precio pleno.
+    descuento = round(subtotal * random.choice([0.05, 0.10, 0.15]), 0) if random.random() < 0.12 else 0.0
+    total = subtotal - descuento
+    anulada = random.random() < 0.03   # 3% de las ventas se anulan
+    return {
+        "synthetic": True,
+        "timestamp": ts.isoformat().replace("+00:00", "Z"),
+        "service": "glamour-pos",
+        "env": "development", "release": "dev", "host": "fedora",
+        "component": "business",
+        "level": "info",
+        "event": "pos_sale_void" if anulada else "pos_sale",
+        "message": "pos_sale_void" if anulada else "pos_sale",
+        "channel": "pos",
+        "branch": pick(SUCURSALES),
+        "order_id": hex_id(24),
+        "order_number": f"POS-{ts:%Y%m}-{random.randint(1, 9999):05d}",
+        "order_status": "voided" if anulada else "completed",
+        "payment_method": pick(PAGOS_POS),
+        "cashier": hex_id(24),
+        "total": total, "subtotal": subtotal, "discount": descuento,
+        "item_count": unidades, "line_count": lineas,
+        **({"void_reason": random.choice(["error de cobro", "cliente desistió", "producto equivocado"])} if anulada else {}),
+    }
+
+
+def make_online_order(ts):
+    lineas, unidades, subtotal = _ticket()
+    envio = random.choice([0, 8000, 12000])
+    total = subtotal + envio
+    # Embudo: se crean todos, ~72% terminan pagados.
+    pagado = random.random() < 0.72
+    return {
+        "synthetic": True,
+        "timestamp": ts.isoformat().replace("+00:00", "Z"),
+        "service": "glamour-api",
+        "env": "development", "release": "dev", "host": "fedora",
+        "component": "business",
+        "level": "info",
+        "event": "order_paid" if pagado else "order_created",
+        "message": "order_paid" if pagado else "order_created",
+        "channel": "online",
+        # Sin sucursal a propósito: un pedido web no tiene punto de venta.
+        # El panel debe mostrarlo como canal aparte, no inventarle una.
+        "order_id": hex_id(24),
+        "order_status": "paid" if pagado else "pending",
+        "payment_method": pick(PAGOS_WEB),
+        "total": total, "subtotal": subtotal, "discount": 0.0,
+        "item_count": unidades, "line_count": lineas,
+    }
+
+
 def bulk(lines):
     body = "".join(lines).encode()
     req = urllib.request.Request(
@@ -222,6 +299,13 @@ def main():
             index = f"logs-glamour-{ts:%Y.%m.%d}"
             lines.append(json.dumps({"index": {"_index": index}}) + "\n")
             lines.append(json.dumps(doc) + "\n")
+
+            # Los pedidos son mucho menos frecuentes que las peticiones HTTP:
+            # ~1 venta cada 12 requests mantiene una proporción creíble.
+            if random.random() < 0.08:
+                pedido = make_pos_sale(ts) if random.random() < 0.58 else make_online_order(ts)
+                lines.append(json.dumps({"index": {"_index": index}}) + "\n")
+                lines.append(json.dumps(pedido) + "\n")
             if len(lines) >= 2000:
                 total += bulk(lines)
                 lines = []
