@@ -107,6 +107,12 @@ put_json PUT "${OPENSEARCH_URL}/_index_template/logs-glamour" \
   "${SCRIPT_DIR}/opensearch/index-templates/logs-glamour.json" \
   "template logs-glamour aplicado"
 
+# Ventas: índice aparte, SIN la política ISM de 7 días — un histórico contable
+# no puede autodestruirse cada semana.
+put_json PUT "${OPENSEARCH_URL}/_index_template/ventas-glamour" \
+  "${SCRIPT_DIR}/opensearch/index-templates/ventas-glamour.json" \
+  "template ventas-glamour aplicado"
+
 # Trazas: forzar 0 réplicas. Data Prepper crea sus índices con 1, que en un
 # cluster de un solo nodo queda sin asignar y deja el estado en 'yellow'.
 put_json PUT "${OPENSEARCH_URL}/_index_template/glamour-traces-replicas" \
@@ -198,6 +204,7 @@ create_index_pattern() {
 }
 
 create_index_pattern "logs-glamour-*" "timestamp"
+create_index_pattern "ventas-glamour-*" "timestamp"
 create_index_pattern "otel-v1-apm-span-*" "startTime"
 
 
@@ -265,6 +272,7 @@ print(json.dumps({"attributes": {"fields": sys.stdin.read()}}))
 }
 
 refrescar_campos "logs-glamour-*"
+refrescar_campos "ventas-glamour-*"
 refrescar_campos "otel-v1-apm-span-*"
 
 # ── Resumen ────────────────────────────────────────────────────────────────

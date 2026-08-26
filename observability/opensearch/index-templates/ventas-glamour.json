@@ -1,0 +1,128 @@
+{
+  "index_patterns": [
+    "ventas-glamour-*"
+  ],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s"
+    },
+    "mappings": {
+      "dynamic": true,
+      "properties": {
+        "timestamp": {
+          "type": "date"
+        },
+        "message": {
+          "type": "text"
+        },
+        "service": {
+          "type": "keyword"
+        },
+        "level": {
+          "type": "keyword"
+        },
+        "component": {
+          "type": "keyword"
+        },
+        "env": {
+          "type": "keyword"
+        },
+        "release": {
+          "type": "keyword"
+        },
+        "host": {
+          "type": "keyword"
+        },
+        "transaction_id": {
+          "type": "keyword"
+        },
+        "trace_id": {
+          "type": "keyword"
+        },
+        "span_id": {
+          "type": "keyword"
+        },
+        "channel": {
+          "type": "keyword"
+        },
+        "branch": {
+          "type": "keyword"
+        },
+        "order_id": {
+          "type": "keyword"
+        },
+        "order_number": {
+          "type": "keyword"
+        },
+        "order_status": {
+          "type": "keyword"
+        },
+        "payment_method": {
+          "type": "keyword"
+        },
+        "cashier": {
+          "type": "keyword"
+        },
+        "customer_ref": {
+          "type": "keyword"
+        },
+        "void_reason": {
+          "type": "keyword",
+          "ignore_above": 256
+        },
+        "total": {
+          "type": "double"
+        },
+        "subtotal": {
+          "type": "double"
+        },
+        "discount": {
+          "type": "double"
+        },
+        "item_count": {
+          "type": "integer"
+        },
+        "line_count": {
+          "type": "integer"
+        },
+        "event": {
+          "type": "text",
+          "fields": {
+            "keyword": {
+              "type": "keyword",
+              "ignore_above": 256
+            }
+          }
+        },
+        "branch_name": {
+          "type": "keyword"
+        },
+        "cashier_name": {
+          "type": "keyword"
+        },
+        "tax_base": {
+          "type": "double"
+        },
+        "tax_amount": {
+          "type": "double"
+        },
+        "iva_rate": {
+          "type": "integer"
+        },
+        "backfill": {
+          "type": "boolean"
+        },
+        "synthetic": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Ventas y pedidos de GLAMOUR (component=business). Índice SEPARADO de logs-glamour-* a propósito: los logs se borran a los 7 días y una venta de hace seis meses sigue siendo información contable. Aquí NO se aplica la política ISM de retención.",
+    "managed_by": "ops/observability/bootstrap.sh"
+  }
+}

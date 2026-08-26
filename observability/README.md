@@ -157,6 +157,42 @@ Para consultar sólo negocio en Discover:
 component:business
 ```
 
+## Índice de ventas (contable)
+
+Las ventas y pedidos NO viven en `logs-glamour-*` sino en **`ventas-glamour-*`**,
+mensual y **sin la política ISM de 7 días**. El motivo es de ciclo de vida: un
+log a los 7 días no le importa a nadie, una venta de hace seis meses es
+información contable. Con una sola retención, el tablero contable se vaciaba
+solo cada semana.
+
+Vector los separa con el transform `separar` (`component == "business"`).
+
+```bash
+python3 ops/observability/backfill_sales.py           # volcar el histórico de Mongo
+python3 ops/observability/setup_accounting_dashboard.py
+```
+
+El backfill marca los documentos con `backfill: true` — datos REALES, no de
+demostración, así que `seed_demo_data.py --purge` no los toca. Es idempotente:
+el `_id` deriva del id de la venta.
+
+### Qué NO cubre el tablero contable
+
+Tres cosas que suelen pedirse y para las que **no hay dato**:
+
+| Falta | Por qué |
+|---|---|
+| Margen / utilidad | El costo vive en `Product`, no en la línea de venta. Calcularlo exigiría una consulta por línea en el camino crítico de un cobro en caja. |
+| Categoría y producto | Mismo motivo, y además los eventos son a nivel de VENTA, no de línea: un análisis por producto necesita un evento por línea. |
+| Tipo de venta (contado/crédito) | No existe en el dominio. El POS registra medios de pago, no ventas a crédito. |
+
+Añadirlas es un cambio de modelo (eventos por línea con costo y categoría
+denormalizados), no de tablero.
+
+**El IVA sólo lo lleva el POS.** El documento equivalente lo discrimina
+(`tax_base` + `tax_amount` = `total`); el checkout online no calcula impuesto,
+así que esos pedidos van con IVA en cero.
+
 ## Correlación entre señales
 
 Tres identificadores, tres alcances:

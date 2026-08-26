@@ -161,10 +161,26 @@ transforms:
       # precisión de nanosegundos y transaction_id es único por request.
       ._dedup_id = sha2(encode_json(.), variant: "SHA-256")
 
+  # ── 3. Separar negocio de logs ──────────────────────────────────────────
+  #
+  # Los eventos de negocio y los logs HTTP tienen ciclos de vida opuestos: un
+  # log a los 7 días no le importa a nadie, una venta de hace seis meses es
+  # información contable que hay que poder consultar. Mezclarlos en el mismo
+  # índice obligaba a elegir una sola retención — y con la de logs (7d), el
+  # panel contable se vaciaba solo cada semana.
+  #
+  # Se enrutan a índices distintos: mensual para ventas (poco volumen, muchas
+  # consultas por periodo), diario para logs.
+  separar:
+    type: route
+    inputs: [redact]
+    route:
+      negocio: '.component == "business"'
+
 sinks:
   opensearch_logs:
     type: elasticsearch
-    inputs: [redact]
+    inputs: [separar._unmatched]
     endpoints: ["http://opensearch:9200"]
     # OpenSearch 2.x sólo acepta esta combinación exacta. Verificado contra
     # el _bulk del cluster:
@@ -208,6 +224,34 @@ sinks:
     # pero la causa real estaba en OpenSearch: con `http.compression`
     # activa fallaba al codificar la respuesta del bulk y cerraba el canal
     # (ver docker-compose.yml). El buffer sólo hacía visible el atasco.
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: drop_newest
+
+  # Ventas y pedidos. Misma configuración de transporte que el sink de logs
+  # (ver allí el porqué de api_version v7 + suppress_type_name); cambia el
+  # índice y su granularidad.
+  opensearch_ventas:
+    type: elasticsearch
+    inputs: [separar.negocio]
+    endpoints: ["http://opensearch:9200"]
+    api_version: v7
+    suppress_type_name: true
+    mode: bulk
+    bulk:
+      index: "ventas-glamour-%Y.%m"
+      action: index
+    id_key: _dedup_id
+    batch:
+      max_events: 500
+      timeout_secs: 5
+    request:
+      timeout_secs: 30
+      retry_attempts: 5
+      concurrency: 2
+    healthcheck:
+      enabled: true
     buffer:
       type: disk
       max_size: 268435488
