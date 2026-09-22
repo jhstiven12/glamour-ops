@@ -19,6 +19,11 @@ entry-pipeline:
     otel_trace_source:
       ssl: false
       port: 21890
+      # Acepta además OTLP/HTTP en el mismo puerto (POST protobuf sin el
+      # framing de gRPC). Lo necesita Kong: su plugin opentelemetry solo habla
+      # OTLP/HTTP, y sin esto sus trazas no tendrían dónde aterrizar —los
+      # backends Go siguen usando gRPC contra este mismo source.
+      unframed_requests: true
   buffer:
     bounded_blocking:
       buffer_size: 10240

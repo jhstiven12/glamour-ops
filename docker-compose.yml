@@ -7,10 +7,14 @@
 #                                             # modo desarrollo (hot reload)
 #
 #  Servicios:
-#    Infra:       redis, meilisearch, asynqmon
+#    Infra:       redis, meilisearch, asynqmon, mailpit (mock de correo),
+#                 wompi-mock (mock de pagos)
 #                 (MongoDB corre nativo en el host vía systemd, NO en Docker)
 #    Backends:    glamour-api (6010), glamour-pos (6001)
 #    Frontends:   storefront (3000), admin-panel (3001), pos-frontend (3002)
+#
+#  Mocks de dev: Mailpit  → SMTP :1025 · bandeja http://localhost:8025
+#                Wompi    → http://localhost:3101
 #
 #  Observabilidad: stack aparte en ops/observability/ (Vector + OpenSearch).
 #    docker compose -f ops/observability/docker-compose.yml up -d
@@ -81,6 +85,34 @@ services:
       redis:
         condition: service_healthy
 
+  # Mock de correo (dev): captura TODO lo que el worker manda por SMTP en vez
+  # de entregarlo. Sin esto, los correos transaccionales (pedidos, restock,
+  # bienvenida) salían al vacío o —peor— a buzones reales desde una máquina de
+  # desarrollo. SMTP en :1025, bandeja web en :8025.
+  #
+  # Acepta cualquier usuario/clave (MP_SMTP_AUTH_ACCEPT_ANY) para que un .env
+  # con SMTP_USER/SMTP_PASS de un relay real no rompa el envío local, y sin
+  # TLS obligatorio: el mailer usa política oportunista (ver worker/mailer.go).
+  mailpit:
+    image: axllent/mailpit:v1.30
+    container_name: glamour-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Bandeja web
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+      MP_MAX_MESSAGES: "2000"
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - mailpit_data:/data
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   wompi-mock:
     build:
       context: ./glamour-go
@@ -89,13 +121,42 @@ services:
     restart: unless-stopped
     ports:
       - "3101:3101"
+    extra_hosts:
+      # El API corre nativo en el host, no en Docker: sin esto el webhook se
+      # quedaba intentando resolver un contenedor `glamour-api` inexistente.
+      - "host.docker.internal:host-gateway"
     environment:
       WOMPI_MOCK_PORT: "3101"
       WOMPI_MOCK_SECRET: ${WOMPI_EVENTS_SECRET:-test_events_xxxxx}
-      WOMPI_MOCK_WEBHOOK_URL: http://glamour-api:6010/api/v1/payments/webhook
+      WOMPI_MOCK_INTEGRITY_SECRET: ${WOMPI_INTEGRITY_SECRET:-test_integrity_mock_local}
+      # El webhook entra por el gateway (Kong, :8000), que es por donde llegaría
+      # el de Wompi de verdad: /api/v1/payments/webhook es pública en el
+      # catch-all, y así el evento queda en las trazas y el log de acceso.
+      WOMPI_MOCK_WEBHOOK_URL: ${WOMPI_MOCK_WEBHOOK_URL:-http://host.docker.internal:8000/api/v1/payments/webhook}
       WOMPI_MOCK_DELAY: "2"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3101/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  mercadopago-mock:
+    build:
+      context: ./glamour-go
+      dockerfile: cmd/mercadopago-mock/Dockerfile
+    container_name: glamour-mercadopago-mock
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3102:3102"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      MERCADOPAGO_MOCK_ADDR: "0.0.0.0:3102"
+      MERCADOPAGO_MOCK_PUBLIC_URL: "http://localhost:3102"
+      MERCADOPAGO_MOCK_ACCESS_TOKEN: "TEST-mock-mercadopago"
+      MERCADOPAGO_MOCK_WEBHOOK_SECRET: "mock-mercadopago-webhook-local"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3102/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -126,8 +187,19 @@ services:
       - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=glamour-data-prepper:21890
       - OTEL_SERVICE_NAME=glamour-api
       - OTEL_DEPLOYMENT_ENVIRONMENT=development
-      - WOMPI_BASE_URL=http://wompi-mock:3101
-      - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout?
+      # El .env apunta a localhost:1025 (útil cuando la API corre nativa);
+      # dentro del contenedor ese localhost es el propio contenedor, así que
+      # aquí se reescribe al servicio mailpit de la red de compose.
+      - SMTP_HOST=mailpit
+      - SMTP_PORT=1025
+      - WOMPI_BASE_URL=http://wompi-mock:3101/v1
+      - WOMPI_INTEGRITY_SECRET=${WOMPI_INTEGRITY_SECRET:-test_integrity_mock_local}
+      - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout
+      - MERCADOPAGO_ACCESS_TOKEN=TEST-mock-mercadopago
+      - MERCADOPAGO_SANDBOX=true
+      - MERCADOPAGO_API_BASE_URL=http://mercadopago-mock:3102
+      - MERCADOPAGO_WEBHOOK_URL=http://glamour-api:6010/api/v1/payments/mercadopago
+      - MERCADOPAGO_WEBHOOK_SECRET=mock-mercadopago-webhook-local
       - OIDC_ISSUER=http://localhost:9000/
       - OIDC_JWKS_URL=http://host.docker.internal:9000/application/o/glamour-api/jwks/
       - S2S_TOKEN_URL=http://host.docker.internal:9000/application/o/token/
@@ -136,13 +208,17 @@ services:
       - MAIN_API_URL=http://localhost:6010/api/v1
       - UPLOAD_PATH=/app/uploads
     volumes:
-      - ./backend/uploads:/app/uploads
+      - ./uploads:/app/uploads
     depends_on:
       # MongoDB es nativo (systemd); start.sh garantiza que esté listo antes
       # de levantar el stack, por eso no aparece como dependencia de compose.
       redis:
         condition: service_healthy
       meilisearch:
+        condition: service_healthy
+      # El worker de correo vive dentro de la API: sin la bandeja arriba, los
+      # primeros envíos fallan y se reencolan.
+      mailpit:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6010/health || exit 1"]
@@ -174,8 +250,14 @@ services:
       - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=glamour-data-prepper:21890
       - OTEL_SERVICE_NAME=glamour-pos
       - OTEL_DEPLOYMENT_ENVIRONMENT=development
-      - WOMPI_BASE_URL=http://wompi-mock:3101
-      - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout?
+      # El .env apunta a localhost:1025 (útil cuando la API corre nativa);
+      # dentro del contenedor ese localhost es el propio contenedor, así que
+      # aquí se reescribe al servicio mailpit de la red de compose.
+      - SMTP_HOST=mailpit
+      - SMTP_PORT=1025
+      - WOMPI_BASE_URL=http://wompi-mock:3101/v1
+      - WOMPI_INTEGRITY_SECRET=${WOMPI_INTEGRITY_SECRET:-test_integrity_mock_local}
+      - WOMPI_CHECKOUT_URL=http://localhost:3101/checkout
       - OIDC_ISSUER=http://localhost:9000/
       - OIDC_JWKS_URL=http://host.docker.internal:9000/application/o/glamour-pos/jwks/
       - S2S_TOKEN_URL=http://host.docker.internal:9000/application/o/token/
@@ -255,4 +337,5 @@ services:
 volumes:
   redis_data:
   meili_data:
+  mailpit_data:
   

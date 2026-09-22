@@ -1,0 +1,87 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  GLAMOUR — Kong Gateway (OSS 3.9, DB-less)
+#
+#    docker compose -f ops/gateway/docker-compose.yml up -d
+#
+#      Proxy   → http://localhost:8000     (punto de entrada único)
+#      Admin   → http://127.0.0.1:8001     (solo lectura: la config es el YAML)
+#      Status  → http://localhost:8100     (/status y /metrics)
+#
+#  Sin Postgres a propósito: toda la configuración vive en kong.yml, que se
+#  versiona junto al código. Kong arranca en segundos, no hay estado que
+#  respaldar y un cambio de rutas se revisa en un diff.
+#
+#  Se engancha a la red del stack principal (glamour_default) para alcanzar
+#  glamour-redis (rate limiting) y glamour-vector (logs OTLP). Los backends Go
+#  NO están en Docker: se llegan por host.docker.internal.
+# ═══════════════════════════════════════════════════════════════════════════
+
+services:
+  kong:
+    image: kong:3.9
+    container_name: glamour-kong
+    restart: unless-stopped
+    user: root
+    ports:
+      - "8000:8000"
+      # El Admin API queda atado al loopback: en DB-less no puede cambiar la
+      # config (es read-only), pero sí revela rutas, plugins y la clave del
+      # consumidor. No tiene por qué escuchar en toda la red.
+      - "127.0.0.1:8001:8001"
+      - "8100:8100"
+    extra_hosts:
+      # glamour-api (6010) y glamour-pos (6001) corren nativos en el host.
+      - "host.docker.internal:host-gateway"
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
+      KONG_PROXY_LISTEN: "0.0.0.0:8000"
+      KONG_ADMIN_LISTEN: "0.0.0.0:8001"
+      KONG_STATUS_LISTEN: "0.0.0.0:8100"
+      # A stdout/stderr para que `docker logs` sea la única fuente; el
+      # análisis de verdad se hace en OpenSearch vía el plugin opentelemetry.
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: ${KONG_LOG_LEVEL:-notice}
+      # ── Detrás de un balanceador (producción) ─────────────────────────
+      # Vacío por defecto = Kong no cree a nadie que diga venir de otra IP.
+      # Con un LB delante hay que declarar SU rango aquí; si no, el rate
+      # limiting cuenta a todo el mundo bajo la IP del balanceador. Y solo
+      # entonces tiene sentido REAL_IP_HEADER: confiar en una cabecera que
+      # cualquiera puede falsificar es peor que no tenerla.
+      #   KONG_TRUSTED_IPS=10.0.0.0/8  KONG_REAL_IP_HEADER=X-Forwarded-For
+      KONG_TRUSTED_IPS: ${KONG_TRUSTED_IPS:-}
+      KONG_REAL_IP_HEADER: ${KONG_REAL_IP_HEADER:-X-Real-IP}
+      KONG_REAL_IP_RECURSIVE: ${KONG_REAL_IP_RECURSIVE:-off}
+      # Máquina de desarrollo: 2 workers bastan y dejan CPU al resto del stack.
+      KONG_NGINX_WORKER_PROCESSES: "2"
+      # Cabeceras de latencia (proxy y upstream) — útiles para ver de un
+      # vistazo si un endpoint lento lo es por el gateway o por el backend.
+      KONG_HEADERS: "latency_tokens,server_tokens"
+      # Instrumentación de trazas. Viene APAGADA por defecto: sin esto el
+      # plugin opentelemetry no tiene spans que exportar y el traces_endpoint
+      # queda mudo, sin un solo error en el log. `all` cubre el request
+      # completo, el router, el balancer y los plugins.
+      KONG_TRACING_INSTRUMENTATIONS: all
+      # Muestreo completo: en desarrollo interesa ver todas las trazas, y el
+      # volumen es irrelevante. En producción esto se baja.
+      KONG_TRACING_SAMPLING_RATE: ${KONG_TRACING_SAMPLING_RATE:-1.0}
+    volumes:
+      - ./kong.yml:/kong/declarative/kong.yml:ro
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - glamour
+
+networks:
+  # Red que ya crea ops/docker-compose.yml. Se declara externa para no
+  # duplicarla: Kong es un añadido al stack, no un stack aparte.
+  glamour:
+    external: true
+    name: glamour_default

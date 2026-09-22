@@ -1,0 +1,408 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  GLAMOUR — Kong Gateway (OSS 3.9, DB-less declarativo)
+#
+#  Un único punto de entrada en http://localhost:8000 delante de los dos
+#  backends Go, que corren NATIVOS en el host (systemd/start.sh), no en
+#  Docker — de ahí host.docker.internal en cada `url`.
+#
+#      /api/v1/…   →  glamour-api  (host:6010)
+#      /pos/…      →  glamour-pos  (host:6001, se le quita el prefijo)
+#
+#  ── Cómo se decide qué exige JWT ─────────────────────────────────────────
+#
+#  La autorización de esta API es POR MÉTODO, no por path: `/api/v1/products`
+#  es público en GET y admin en POST (api_router.go:98-124). Un plugin de
+#  Kong se aplica a la ruta entera, así que exigir JWT sobre `/api/v1` dejaría
+#  la tienda sin catálogo.
+#
+#  El patrón es entonces: una ruta catch-all SIN jwt por servicio, más rutas
+#  específicas CON jwt sobre los prefijos que están protegidos en todos sus
+#  métodos. El router de Kong resuelve por prefijo más largo, así que
+#  `/api/v1/users` (jwt) gana sobre `/api/v1` (abierta), y a su vez
+#  `/api/v1/admin/branches/public` (abierta) gana sobre `/api/v1/admin` (jwt).
+#
+#  El gateway NO reemplaza la autorización del backend: valida firma y
+#  expiración, nada más. Los roles (IsAdmin/IsStaff) siguen decidiéndose en
+#  Go, que es donde está el dato. Kong solo adelanta el rechazo del token
+#  inválido para que no llegue a tocar Mongo.
+#
+#  ── preserve_host ────────────────────────────────────────────────────────
+#
+#  Todas las rutas lo llevan. Sin él, Kong manda al backend el Host del
+#  upstream y Fiber resuelve `c.BaseURL()` desde X-Forwarded-Host, que Kong
+#  emite SIN el puerto (va aparte, en X-Forwarded-Port). El resultado era
+#  `http://localhost/uploads/...` en las imágenes de los hero slides
+#  (hero_slide_handler.go:38) y next/image las rechazaba por host no
+#  configurado. Con preserve_host el backend ve `localhost:8000` y construye
+#  URLs que resuelven a través del propio gateway.
+#
+#  ── Mantenimiento ────────────────────────────────────────────────────────
+#  La clave pública de Authentik está incrustada abajo. Cuando el IdP rote su
+#  certificado, `./sync-jwks.sh --reload` la actualiza y recarga Kong.
+# ═══════════════════════════════════════════════════════════════════════════
+
+_format_version: "3.0"
+_transform: true
+
+# ── Consumidor único: cualquier token emitido por Authentik ────────────────
+#
+# El plugin jwt casa el claim `iss` del token contra `key`. Authentik emite
+# iss = "http://localhost:9000/" (con barra final — el discovery lo confirma;
+# sin ella el match falla y todo devuelve 401).
+consumers:
+  - username: authentik
+    jwt_secrets:
+      - key: "http://localhost:9000/"
+        algorithm: RS256
+        # BEGIN-AUTHENTIK-KEY (la reescribe sync-jwks.sh — no editar a mano)
+        rsa_public_key: |
+          -----BEGIN PUBLIC KEY-----
+          MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEApQqLo1tPpSUI1QaJ2oTh
+          12d9o/eJXlEQ8u2VGnoj5mqveSWLOQf9trFs4U3Feb+NTvCL1K/KsBl2tVRsH5Zp
+          1fHpNAgGdSDM4XhcmW79mPoqE5xsvJUkMpe0XkLumbyXTIrZ9xvQWQnh62fC5b5+
+          3TeOSGPxQw1LhDBWMSTg1U4C6pfx8+Nir+9kJ8XxNnOdR+aJVvORPrckFYG+gi1/
+          eZBbwQII7GxMPyn9MDi9t8DXE9EJjsEz27vURsLrKIcE7tY9PMreC/VNs7sLh63W
+          2W5UEYlzvDoSHwqa2Uv9j1qKg9rsIr9V4e9vnehz/mXWA1EKYp3DkIUSnOa9WIBQ
+          8Jhy3eRMchp75XqShSKn7DIHwLmLFDfTRElipo+NDRJjt2U0sfvPWzSRdCnSHI8x
+          U4ymETe8GLffjiUGgpWVEe8dx6Bjb9PU0OkvjM5mLBcQYPkghJDLgEORgjmBvXYL
+          YK8Arusvi+0vGFdowd27L3SSKynFGPZfcRcVfT8sk08f02D+tJTzNhz6L35RFaUI
+          LoLSPIQJ/WaLnL9gFqxY1FpwVuhqYBTdTbCYcxwDchLtTtu5uXhryxVwHxMXURdR
+          hN8a0PPtJfwp0SoR1wjPPaQuWNcpmkJ1j+WaUSnmW7VfxLaqAeMPnlmvG+/BxFXZ
+          1X7qCX74KYb3PQskCIUY5J8CAwEAAQ==
+          -----END PUBLIC KEY-----
+        # END-AUTHENTIK-KEY
+
+services:
+  # ═══════════════════════════════════════════════════════════════════════
+  #  glamour-api — tienda pública + panel admin
+  # ═══════════════════════════════════════════════════════════════════════
+  - name: glamour-api
+    url: http://host.docker.internal:6010
+    # El backend ya aplica sus propios timeouts; estos son el techo del
+    # gateway. read_timeout alto porque hay exports (PILA, Excel) que tardan.
+    connect_timeout: 5000
+    write_timeout: 60000
+    read_timeout: 60000
+    routes:
+      # ── Catch-all público ───────────────────────────────────────────────
+      # Productos, búsqueda, checkout de invitado, webhook de Wompi, reseñas…
+      # Todo lo que el storefront consume sin sesión. La autorización de los
+      # métodos de escritura la sigue haciendo Go.
+      - name: api-v1
+        paths: ["/api/v1"]
+        strip_path: false
+        preserve_host: true
+
+      # Checkout de invitado: la puerta abierta más golpeable de la API. Crear
+      # un pedido es anónimo y cada llamada escribe en base y consulta
+      # productos (api_router.go:158-167). Necesita ruta propia porque el
+      # límite del catch-all —pensado para navegar el catálogo— es demasiado
+      # generoso para un endpoint de escritura.
+      #
+      # El backend ya limita a 1/s por IP; esto es la barrera de delante, para
+      # que una ráfaga no llegue siquiera a tocar Mongo.
+      - name: api-orders
+        paths: ["/api/v1/orders"]
+        strip_path: false
+        preserve_host: true
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 30
+              policy: redis
+              limit_by: ip
+              fault_tolerant: true
+              redis:
+                host: glamour-redis
+                port: 6379
+                database: 3
+                timeout: 2000
+
+      # ── Prefijos 100% protegidos ────────────────────────────────────────
+      # Cada uno corresponde a un grupo montado con mw.Protect sobre TODAS
+      # sus rutas. Si alguno gana un endpoint público, hay que sacarlo de
+      # aquí o añadirle una ruta abierta más específica.
+      - name: api-auth            # auth.Profile / me / UpdateProfile
+        paths: ["/api/v1/auth"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      - name: api-users
+        paths: ["/api/v1/users"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      - name: api-wishlist
+        paths: ["/api/v1/wishlist"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      - name: api-accounts
+        paths: ["/api/v1/accounts"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      - name: api-accounting      # vouchers, reportes, bancos
+        paths: ["/api/v1/accounting"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      - name: api-payroll
+        paths: ["/api/v1/payroll"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      - name: api-loyalty
+        paths: ["/api/v1/loyalty"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      - name: api-admin
+        paths: ["/api/v1/admin"]
+        strip_path: false
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      # Excepción dentro de /admin: el POS lista sucursales ANTES de tener
+      # token, para pintar el selector de la pantalla de login
+      # (api_router.go:352). Prefijo más largo ⇒ gana sobre api-admin.
+      - name: api-admin-branches-public
+        paths: ["/api/v1/admin/branches/public"]
+        strip_path: false
+        preserve_host: true
+
+      # SSE de inventario en tiempo real. response_buffering:false es
+      # obligatorio: con el buffering por defecto Kong retiene el stream y
+      # los eventos de stock llegarían a ráfagas o no llegarían.
+      - name: api-inventory-events
+        paths: ["/api/v1/inventory"]
+        strip_path: false
+        preserve_host: true
+        response_buffering: false
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      # ── Rutas de raíz (fuera de /api/v1) ────────────────────────────────
+      # Feeds de Merchant Center / Search Console e imágenes subidas: las
+      # sirve la misma API en la raíz (api_router.go:63-66).
+      - name: api-root-public
+        paths: ["/feed", "/sitemap.xml", "/robots.txt", "/uploads", "/health"]
+        strip_path: false
+        preserve_host: true
+
+  # ═══════════════════════════════════════════════════════════════════════
+  #  glamour-pos — caja
+  #
+  #  El POS no usa prefijo: el frontend habla contra host:6001/sales,
+  #  /sessions, … (pos_router.go:39-41). Para colgarlo del mismo gateway se
+  #  le antepone /pos y se quita con strip_path, dejando ese contrato intacto
+  #  del lado del backend.
+  # ═══════════════════════════════════════════════════════════════════════
+  - name: glamour-pos
+    url: http://host.docker.internal:6001
+    connect_timeout: 5000
+    write_timeout: 60000
+    read_timeout: 60000
+    routes:
+      # Aquí la relación se invierte respecto a la API: en el POS casi todo
+      # exige token, así que el catch-all es el que lleva jwt y las
+      # excepciones públicas son las rutas específicas.
+      - name: pos-all
+        paths: ["/pos"]
+        strip_path: true
+        preserve_host: true
+        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+
+      # Login por PIN y listado de operadores: públicos por definición — es
+      # lo que el cajero toca antes de tener token (pos_router.go:45-60).
+      #
+      # OJO con el strip_path aquí: quita TODO el prefijo que casó, no solo
+      # "/pos". Con paths literales y strip_path:true, /pos/auth/operators
+      # llegaba al backend como "/" y devolvía 404. Por eso van como regex
+      # con captura y es request-transformer quien reconstruye la URI
+      # quedándose únicamente con lo capturado.
+      - name: pos-public
+        paths:
+          - "~/pos/(?<rest>auth/login)$"
+          - "~/pos/(?<rest>auth/operators)$"
+          - "~/pos/(?<rest>health)$"
+        strip_path: false
+        preserve_host: true
+        plugins:
+          - name: request-transformer
+            config:
+              replace:
+                uri: "/$(uri_captures['rest'])"
+          # Techo de caudal para el login por PIN. El límite que de verdad
+          # protege es el del backend (0.2/s por IP+usuario): distingue al
+          # cajero que se equivoca del ataque, porque lee el username del
+          # body. Kong no puede hacer eso, así que aquí solo se corta la
+          # ráfaga bruta — una sucursal entera sale por la misma IP, de ahí
+          # que el número sea holgado.
+          - name: rate-limiting
+            config:
+              minute: 60
+              policy: redis
+              limit_by: ip
+              fault_tolerant: true
+              redis:
+                host: glamour-redis
+                port: 6379
+                database: 3
+                timeout: 2000
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Plugins globales
+# ═══════════════════════════════════════════════════════════════════════════
+plugins:
+  # ── CORS ────────────────────────────────────────────────────────────────
+  # Espejo de ALLOWED_ORIGINS en glamour-go/.env. Cache-Control va explícito
+  # en headers: su ausencia ya causó un bloqueo silencioso del buscador
+  # (SearchOverlay) cuando se conectó Meili — el navegador rechaza el
+  # preflight sin decir por qué.
+  - name: cors
+    config:
+      origins:
+        - http://localhost:3000
+        - http://localhost:3001
+        - http://localhost:3002
+      methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+      # La lista tiene que cubrir TODAS las cabeceras propias que mandan los
+      # frontends, o el navegador tumba el preflight y la petición nunca sale
+      # (con curl no se nota: no hay preflight). Las tres últimas las añaden
+      # los interceptores de axios/fetch en storefront, admin y POS:
+      # X-Request-Id y X-Session-Id para correlacionar con los logs de cliente,
+      # e Idempotency-Key en el checkout.
+      headers: [Accept, Accept-Language, Content-Type, Authorization, Cache-Control, X-Requested-With, X-Transaction-Id, X-Request-Id, X-Session-Id, Idempotency-Key]
+      exposed_headers: [X-Transaction-Id, X-Kong-Upstream-Latency, X-Kong-Proxy-Latency]
+      credentials: true
+      max_age: 3600
+      preflight_continue: false
+
+  # ── Rate limiting ───────────────────────────────────────────────────────
+  # Techo de abuso, NO sustituto de los límites finos que ya tiene el backend
+  # (login por PIN 0.2/s, checkout 1/s, pagos 2/s — están en los routers y
+  # son por IP+usuario, algo que Kong no puede replicar sin leer el body).
+  #
+  # Calibrado con medición, no a ojo: una carga de página de la tienda dispara
+  # ~18 llamadas al gateway (medido con kong_http_requests_total sobre /, 
+  # /catalogo y /carrito). Con 600/min eso daban ~33 páginas por minuto — y el
+  # contador es COMPARTIDO en local, porque docker-proxy hace SNAT y Kong ve la
+  # misma IP para todo lo que sale del host, SSR de Next incluido. Un solo
+  # navegador podía agotarlo.
+  #
+  # 6000/min ≈ 330 páginas/min: sobra para desarrollo con varias pestañas y el
+  # SSR encima, y sigue cortando un scraping serio. En producción, con IPs
+  # reales (ver KONG_TRUSTED_IPS en el README), se puede bajar bastante.
+  #
+  # policy:redis y no local porque el contador debe sobrevivir a un reinicio
+  # del gateway; se reusa el glamour-redis que ya está en la red.
+  - name: rate-limiting
+    config:
+      minute: 6000
+      policy: redis
+      limit_by: ip
+      fault_tolerant: true          # si Redis cae, se deja pasar el tráfico
+      hide_client_headers: false
+      redis:
+        host: glamour-redis
+        port: 6379
+        database: 3                 # 0 = Asynq, se aísla para no mezclar llaves
+        timeout: 2000
+
+  # ── Correlación ─────────────────────────────────────────────────────────
+  # Todo el stack (Vector, OpenSearch, el logger del browser) correlaciona
+  # por transaction_id. El gateway genera uno cuando el cliente no lo manda,
+  # y lo devuelve al cliente para que el frontend pueda enseñarlo en un error.
+  - name: correlation-id
+    config:
+      header_name: X-Transaction-Id
+      generator: uuid
+      echo_downstream: true
+
+  # ── Métricas ────────────────────────────────────────────────────────────
+  # Expuestas en el Status API (:8100/metrics). Quien las recoge es Vector
+  # —igual que hace con los backends Go— y las empuja a Prometheus por
+  # remote_write; Prometheus aquí no scrapea nada por su cuenta.
+  - name: prometheus
+    config:
+      status_code_metrics: true
+      latency_metrics: true
+      upstream_health_metrics: true
+      bandwidth_metrics: true
+
+  # ── Host visto por el backend ───────────────────────────────────────────
+  #
+  # Kong emite X-Forwarded-Host SIN el puerto (lo manda aparte, en
+  # X-Forwarded-Port), y Fiber lo prefiere sobre el Host al resolver
+  # `c.BaseURL()`. El backend construye ahí las URLs absolutas de las imágenes
+  # de los hero slides (hero_slide_handler.go:38), así que a través del
+  # gateway salían como `http://localhost/uploads/...` —sin puerto— y
+  # next/image las rechazaba con "hostname not configured".
+  #
+  # Quitando la cabecera, Fiber cae al Host, que con `preserve_host: true`
+  # es el original (localhost:8000) y produce URLs que resuelven por el propio
+  # gateway. Ningún punto del backend Go lee X-Forwarded-Host, así que
+  # eliminarla no le quita información a nadie.
+  - name: request-transformer
+    config:
+      remove:
+        headers:
+          - X-Forwarded-Host
+
+  # ── Log de acceso ───────────────────────────────────────────────────────
+  # Un registro por petición hacia Vector (:9880), que lo normaliza al mismo
+  # esquema que el resto y lo indexa en logs-glamour-*. Es lo que hace
+  # buscable el tráfico del gateway junto al de los backends por
+  # transaction_id; el plugin opentelemetry de abajo NO cubre esto (solo
+  # exporta el error_log de Kong, y una petición correcta no escribe ahí).
+  - name: http-log
+    config:
+      http_endpoint: http://glamour-vector:9880/kong
+      method: POST
+      timeout: 3000
+      keepalive: 60000
+      # Sin retry agresivo: si Vector no está, el lote se descarta. Un log de
+      # acceso no vale bloquear el hilo del proxy.
+      #
+      # Estos parámetros viven en `queue`, no en la raíz del config: en la raíz
+      # Kong los rechaza como "unknown field" y no arranca. El antiguo
+      # retry_count quedó obsoleto en 3.x y avisaba en cada request.
+      queue:
+        max_batch_size: 100
+        max_coalescing_delay: 2
+        initial_retry_delay: 1
+        max_retry_time: 10
+
+  # ── Logs OTLP ───────────────────────────────────────────────────────────
+  # Los logs de acceso del gateway van al mismo pipeline que el resto:
+  # Vector :4318 → normalize → redact → OpenSearch. Quedan buscables junto a
+  # los de glamour-api con el mismo transaction_id.
+  #
+  # Las trazas van a Data Prepper, que es quien produce los índices
+  # `otel-v1-apm-span-*` que exige Trace Analytics de OpenSearch. Su
+  # otel_trace_source escucha gRPC, pero con `unframed_requests: true`
+  # (ops/observability/data-prepper/pipelines.yaml) acepta también el POST
+  # protobuf de OTLP/HTTP en el mismo puerto — que es lo único que este plugin
+  # sabe hablar. De ahí la ruta explícita del servicio gRPC en la URL.
+  #
+  # Con la propagación W3C por defecto, el traceparent que Kong inyecta lo
+  # continúa el tracer del backend Go: una sola traza gateway → API.
+  - name: opentelemetry
+    config:
+      traces_endpoint: http://glamour-data-prepper:21890/opentelemetry.proto.collector.trace.v1.TraceService/Export
+      logs_endpoint: http://glamour-vector:4318/v1/logs
+      sampling_rate: 1.0
+      resource_attributes:
+        service.name: glamour-kong
+        deployment.environment: development
+      queue:
+        max_batch_size: 200
+        max_coalescing_delay: 5

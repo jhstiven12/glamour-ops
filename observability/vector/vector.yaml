@@ -39,8 +39,25 @@ sources:
     endpoints:
       - http://host.docker.internal:6010/metrics
       - http://host.docker.internal:6001/metrics
+      # Kong sí corre en Docker, así que va por nombre de servicio. Expone
+      # /metrics en el Status API (:8100), no en el puerto del proxy.
+      - http://glamour-kong:8100/metrics
     scrape_interval_secs: 15
     scrape_timeout_secs: 10
+
+  # Un log por petición del gateway, que empuja el plugin http-log de Kong
+  # (ops/gateway/kong.yml). No lo cubre el plugin opentelemetry: ese exporta
+  # lo que Kong escribe en su error_log —arranque, avisos, fallos de plugin—,
+  # y una petición que va bien no escribe nada ahí. Sin esto el gateway
+  # aparecería en las métricas pero sería invisible en Discover.
+  #
+  # Puerto interno de la red glamour_default: no se publica al host porque
+  # el único que escribe aquí es Kong.
+  kong_access:
+    type: http_server
+    address: 0.0.0.0:9880
+    encoding: json
+    path: /kong
 
   # Salud del propio pipeline — reemplaza el dashboard "Loki Sink Health".
   vector_internal:
@@ -122,6 +139,62 @@ transforms:
         if err == null && is_array(parsed) { .pii_redaction_kinds = parsed }
       }
 
+  # ── 1-bis. El log del gateway, al mismo esquema ─────────────────────────
+  #
+  # Kong emite su propia forma (request/response/latencies anidados). Aquí se
+  # aplana a los mismos campos de primer nivel que produce `normalize`, para
+  # que un panel de Discover filtre por `service` o `status` sin distinguir
+  # quién generó el registro.
+  #
+  # Se construye un evento nuevo campo a campo en vez de aplanar el original:
+  # el log de Kong trae request.headers completos —Authorization incluido— y
+  # la redacción de `redact` sólo mira claves de primer nivel, así que volcar
+  # el objeto entero metería tokens en OpenSearch.
+  kong_access_normalize:
+    type: remap
+    inputs: [kong_access]
+    source: |
+      req  = object(.request)   ?? {}
+      res  = object(.response)  ?? {}
+      lat  = object(.latencies) ?? {}
+      hdr  = object(get(req, ["headers"]) ?? {}) ?? {}
+      rt   = object(.route)     ?? {}
+      svc  = object(.service)   ?? {}
+
+      status = int(get(res, ["status"]) ?? 0) ?? 0
+
+      . = {}
+      .service   = "glamour-kong"
+      .env       = "development"
+      .release   = "3.9"
+      .component = "gateway"
+
+      # El nivel se deriva del código: es lo que hace utilizable el filtro por
+      # severidad, ya que Kong no manda uno.
+      .level = if status >= 500 { "error" } else if status >= 400 { "warn" } else { "info" }
+
+      # Puente con el resto del stack: el plugin correlation-id pone esta
+      # cabecera y glamour-api la propaga como transaction_id.
+      .transaction_id = string(get(hdr, ["x-transaction-id"]) ?? "") ?? ""
+      if .transaction_id == "" { del(.transaction_id) }
+
+      .method      = string(get(req, ["method"]) ?? "") ?? ""
+      .route       = string(get(req, ["uri"]) ?? "") ?? ""
+      .status      = status
+      .kong_route  = string(get(rt,  ["name"]) ?? "") ?? ""
+      .upstream    = string(get(svc, ["name"]) ?? "") ?? ""
+      .client_ip   = string(.client_ip) ?? ""
+
+      # Latencias separadas: `duration_ms` es el total que ve el cliente y
+      # `gateway_ms` lo que añade Kong. La diferencia entre ambas es lo que
+      # permite decir si una ruta lenta lo es por el gateway o por el backend.
+      .duration_ms = int(get(lat, ["request"]) ?? 0) ?? 0
+      .gateway_ms  = int(get(lat, ["kong"]) ?? 0) ?? 0
+      .upstream_ms = int(get(lat, ["proxy"]) ?? 0) ?? 0
+
+      .message = .method + " " + .route + " → " + to_string(status)
+      .timestamp = now()
+
   # ── 2. Redacción de PII (tercera barrera) ───────────────────────────────
   #
   # Ya redactan el browser (storefront-next/src/lib/logger.js) y el backend
@@ -130,7 +203,10 @@ transforms:
   # espejo de pii.go:17-27 — si cambian allí, cambiar aquí.
   redact:
     type: remap
-    inputs: [normalize]
+    # El log del gateway entra por el mismo sitio que el de los backends: así
+    # hereda la redacción de PII, el _dedup_id idempotente y el enrutado a
+    # índices sin duplicar nada de esto.
+    inputs: [normalize, kong_access_normalize]
     source: |
       sensitive = r'(?i)(password|token|pin|authorization|cookie|secret|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|session[-_]?id|csrf)'
       email     = r'(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}'

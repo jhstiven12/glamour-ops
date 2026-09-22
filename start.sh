@@ -7,7 +7,8 @@
 #  (config + replica set rs0 + health) y luego levanta el resto del stack con
 #  docker compose:
 #    Nativo (systemd): mongo
-#    Docker:           redis, meilisearch, asynqmon,
+#    Docker:           redis, meilisearch, asynqmon, mailpit, wompi-mock,
+#                      gateway (Kong, compose aparte),
 #                      glamour-api, glamour-pos, storefront, admin-panel,
 #                      pos-frontend
 #  Los contenedores acceden a Mongo vía host.docker.internal:27017.
@@ -24,6 +25,13 @@
 #    ./start.sh creds                 Credenciales de prueba por rol
 #    ./start.sh build                 Reconstruye imágenes (sin cache con --no-cache)
 #    ./start.sh db                    Prepara/verifica solo MongoDB nativo
+#
+#  El GATEWAY (Kong, :8000) es la entrada de los tres frontends desde la
+#  migración del 2026-09-09: los paneles lo tienen como target del proxy de
+#  vite y la tienda en su .env.local. Por eso el arranque espera a que responda
+#  y aborta si no lo hace; 6010/6001 siguen abiertos, pero ya solo sirven para
+#  depurar. Para arrancar sin él (trabajo de backend a secas):
+#  GATEWAY_OPTIONAL=1 ./start.sh — los frontends quedarán sin API.
 #
 #  Requisitos: bash ≥4, docker, docker compose v2, curl, python3,
 #              mongod + mongosh (paquete mongodb-org), systemd, sudo
@@ -54,7 +62,10 @@ declare -A COMPOSE_SVC=(
   [redis]=glamour-redis
   [meilisearch]=glamour-meili
   [observability]=glamour-opensearch
+  [gateway]=glamour-kong
   [asynqmon]=glamour-asynqmon
+  [mailpit]=glamour-mailpit
+  [mercadopago-mock]=glamour-mercadopago-mock
   [api]=glamour-api
   [pos]=glamour-pos
   [storefront]=glamour-storefront
@@ -67,6 +78,11 @@ declare -A LOG_ALIASES=(
   [backend]=api
   [pos-backend]=pos
   [admin-panel]=admin
+  [kong]=gateway
+  [mail]=mailpit
+  [correo]=mailpit
+  [smtp]=mailpit
+  [mercadopago]=mercadopago-mock
   [orchestrator]=orch
   [orch]=orch
   [mongo]=mongo
@@ -80,6 +96,9 @@ declare -A PORTS=(
   [redis]=6379
   [meilisearch]=7700
   [observability]=5601
+  [gateway]=8000
+  [mailpit]=8025
+  [mercadopago-mock]=3102
   [api]=6010
   [pos]=6001
   [storefront]=3000
@@ -180,6 +199,22 @@ dc() {
 # reiniciar sin tocar la tienda, y arranca mucho más lento (JVM).
 dco() {
   docker compose -f "${SCRIPT_DIR}/observability/docker-compose.yml" "$@"
+}
+
+# Kong vive en su propio compose, pero YA NO es opcional: desde la migración
+# de los frontends (2026-09-09) los tres hablan con la API por :8000 —proxy de
+# vite en los dos paneles, .env.local en la tienda—, así que sin gateway las
+# tres UIs se quedan sin API. Los puertos directos (6010/6001) siguen abiertos,
+# pero solo para depurar a mano.
+dcg() {
+  docker compose -f "${SCRIPT_DIR}/gateway/docker-compose.yml" "$@"
+}
+
+# Logs del gateway: no está en el compose principal, y su servicio ahí se llama
+# `kong` (el contenedor es glamour-kong). Sin esto, `logs gateway` intentaba
+# `docker compose logs gateway` contra el compose de la tienda y fallaba.
+gateway_logs() {
+  dcg logs -f --tail=50 kong
 }
 
 # Verifica si un contenedor está running + healthy
@@ -434,12 +469,40 @@ start_all() {
     return 1
   fi
 
+  # Va DESPUÉS de `dc up -d` a propósito: el compose de Kong declara
+  # `glamour_default` como red externa y quien la crea es el stack principal.
+  # Adelantarlo rompe el primer arranque en una máquina limpia (y precrear la
+  # red a mano hace que compose luego se queje de las labels).
+  step "Levantando gateway (Kong)"
+  info "docker compose -f gateway/docker-compose.yml up -d..."
+  if dcg up -d 2>&1 && wait_http "http://localhost:8100/status" 40 "gateway"; then
+    ok "Gateway levantado → http://localhost:${PORTS[gateway]}"
+  elif [[ "${GATEWAY_OPTIONAL:-0}" == 1 ]]; then
+    warn "gateway no levantó — GATEWAY_OPTIONAL=1: sigo, pero los frontends se quedan sin API"
+  else
+    # Antes esto era un warn ("el stack sigue por los puertos directos"): dejó
+    # de ser cierto cuando los frontends se migraron al gateway.
+    fail "El gateway no levantó y los tres frontends dependen de él (:8000)"
+    fail "  → logs:  docker compose -f ops/gateway/docker-compose.yml logs kong"
+    fail "  → causa habitual: kong.yml inválido (el contenedor queda unhealthy)"
+    fail "  → arrancar igualmente: GATEWAY_OPTIONAL=1 ./start.sh"
+    return 1
+  fi
+
   step "Esperando health checks (puede tardar 30-60s)"
   local checks=(
     "observability http://localhost:${PORTS[observability]}/api/status  90"
     "meilisearch http://localhost:${PORTS[meilisearch]}/health 30"
+    # Mailpit es el buzón de dev: si no está, los correos transaccionales se
+    # pierden en silencio (el mailer no revienta, solo no entrega).
+    "mailpit     http://localhost:${PORTS[mailpit]}/livez     20"
     "api         http://localhost:${PORTS[api]}/health       30"
     "pos         http://localhost:${PORTS[pos]}/health        30"
+    # Los mismos dos backends, pero por donde entran los frontends. Si el
+    # directo responde y el del gateway no, el fallo está en las rutas de
+    # kong.yml, no en Go.
+    "gw:api      http://localhost:${PORTS[gateway]}/health      20"
+    "gw:pos      http://localhost:${PORTS[gateway]}/pos/health  20"
     "storefront  http://localhost:${PORTS[storefront]}        30"
     "admin       http://localhost:${PORTS[admin]}             30"
     "pos-frontend http://localhost:${PORTS[pos-frontend]}     30"
@@ -471,9 +534,11 @@ start_all() {
   echo -e "  ${C_CYAN}🛒 Tienda:${N}      http://localhost:${PORTS[storefront]}"
   echo -e "  ${C_CYAN}📊 Admin:${N}       http://localhost:${PORTS[admin]}"
   echo -e "  ${C_CYAN}🖥  POS:${N}         http://localhost:${PORTS[pos-frontend]}"
-  echo -e "  ${C_CYAN}⚙️  API:${N}         http://localhost:${PORTS[api]}/api/v1"
+  echo -e "  ${C_CYAN}⚙️  API:${N}         http://localhost:${PORTS[gateway]}/api/v1 ${D}(por el gateway · directo :${PORTS[api]} para depurar)${N}"
   echo -e "  ${C_CYAN}🔍 Búsqueda:${N}    http://localhost:${PORTS[meilisearch]}"
   echo -e "  ${C_CYAN}📈 Observabilidad:${N} http://localhost:${PORTS[observability]}"
+  echo -e "  ${C_CYAN}📧 Correo (mock):${N}  http://localhost:${PORTS[mailpit]} ${D}(Mailpit · SMTP :1025)${N}"
+  echo -e "  ${C_CYAN}🚪 Gateway:${N}     http://localhost:${PORTS[gateway]} ${D}(Kong · entrada de los 3 frontends)${N}"
   echo -e "  ${C_CYAN}🗄  MongoDB:${N}     mongodb://localhost:${MONGO_PORT} ${D}(nativo, systemd)${N}"
   echo ""
   echo -e "  ${D}./start.sh status | logs <svc> | health | creds | stop | restart | build${N}"
@@ -493,6 +558,12 @@ stop_all() {
     ok "Stack Docker detenido"
   else
     fail "docker compose down falló"
+  fi
+  info "deteniendo gateway..."
+  if dcg down --remove-orphans 2>&1; then
+    ok "Gateway detenido"
+  else
+    warn "no se pudo detener el gateway"
   fi
   info "deteniendo observabilidad..."
   if dco down --remove-orphans 2>&1; then
@@ -524,7 +595,9 @@ show_status() {
     [redis]="Redis 7"
     [meilisearch]="Meilisearch"
     [observability]="Observabilidad (Vector + OpenSearch)"
+    [gateway]="Kong 3.9 (gateway)"
     [asynqmon]="Asynqmon"
+    [mailpit]="Mailpit (mock correo)"
     [api]="Go (Fiber v2)"
     [pos]="Go (Fiber v2)"
     [storefront]="Next.js 15"
@@ -532,7 +605,7 @@ show_status() {
     [pos-frontend]="React (Vite)"
   )
 
-  local svc_order=(mongo redis meilisearch observability asynqmon api pos storefront admin pos-frontend)
+  local svc_order=(mongo redis meilisearch observability gateway asynqmon mailpit api pos storefront admin pos-frontend)
 
   for svc in "${svc_order[@]}"; do
     local port="${PORTS[$svc]:-—}"
@@ -588,10 +661,12 @@ show_status() {
   echo -e "  ${C_GRAY}Storefront:    ${C_CYAN}http://localhost:${PORTS[storefront]}${N}"
   echo -e "  ${C_GRAY}Admin Panel:   ${C_CYAN}http://localhost:${PORTS[admin]}${N}"
   echo -e "  ${C_GRAY}POS Frontend:  ${C_CYAN}http://localhost:${PORTS[pos-frontend]}${N}"
-  echo -e "  ${C_GRAY}Backend API:   ${C_CYAN}http://localhost:${PORTS[api]}/health${N}"
+  echo -e "  ${C_GRAY}Backend API:   ${C_CYAN}http://localhost:${PORTS[gateway]}/health ${D}· directo :${PORTS[api]}/health (depuración)${N}"
   echo -e "  ${C_GRAY}Observabilidad:${C_CYAN} http://localhost:${PORTS[observability]}${N}"
+  echo -e "  ${C_GRAY}Gateway (Kong):${C_CYAN} http://localhost:${PORTS[gateway]} ${D}· métricas :8100/metrics · lo usan los 3 frontends${N}"
   echo -e "  ${C_GRAY}Meilisearch:   ${C_CYAN}http://localhost:${PORTS[meilisearch]}/health${N}"
   echo -e "  ${C_GRAY}Asynqmon:      ${C_CYAN}http://localhost:8081${N}"
+  echo -e "  ${C_GRAY}Mailpit:       ${C_CYAN}http://localhost:${PORTS[mailpit]} ${D}· SMTP localhost:1025 (todo el correo de dev cae aquí)${N}"
   echo -e "  ${C_GRAY}MongoDB:       ${C_CYAN}mongodb://localhost:${MONGO_PORT} ${D}(nativo · systemd:${MONGO_SERVICE})${N}"
 
   echo ""
@@ -613,6 +688,13 @@ run_health() {
     [redis]=""
     [meilisearch]="http://localhost:${PORTS[meilisearch]}/health"
     [observability]="http://localhost:${PORTS[observability]}/api/status"
+    [gateway]="http://localhost:8100/status"
+    # El gateway vivo no implica que enrute: estas dos filas recorren el mismo
+    # camino que los frontends (catch-all /api/v1 y prefijo /pos).
+    [gateway:api]="http://localhost:${PORTS[gateway]}/health"
+    [gateway:pos]="http://localhost:${PORTS[gateway]}/pos/health"
+    # Mailpit: /livez responde 200 en cuanto la bandeja acepta SMTP.
+    [mailpit]="http://localhost:${PORTS[mailpit]}/livez"
     [api]="http://localhost:${PORTS[api]}/health"
     [pos]="http://localhost:${PORTS[pos]}/health"
     [storefront]="http://localhost:${PORTS[storefront]}"
@@ -620,9 +702,10 @@ run_health() {
     [pos-frontend]="http://localhost:${PORTS[pos-frontend]}"
   )
 
-  for svc in mongo redis meilisearch observability api pos storefront admin pos-frontend; do
+  for svc in mongo redis meilisearch observability gateway gateway:api gateway:pos mailpit api pos storefront admin pos-frontend; do
     local url="${HEALTH_URLS[$svc]}"
     local port="${PORTS[$svc]:-—}"
+    [[ "$svc" == gateway:* ]] && port="${PORTS[gateway]}"
     local stat_str
 
     # Mongo: servicio nativo, se chequea con mongosh (no es contenedor).
@@ -711,6 +794,14 @@ show_logs() {
     return
   fi
 
+  # El gateway está en ops/gateway/docker-compose.yml, con el servicio `kong`.
+  if [[ "$svc" == "gateway" ]]; then
+    info "Mostrando logs del gateway (Kong) (Ctrl+C para salir)"
+    echo ""
+    gateway_logs
+    return
+  fi
+
   if [[ -z "${COMPOSE_SVC[$svc]:-}" ]]; then
     fail "Servicio desconocido: $svc"
     info "Disponibles: ${!COMPOSE_SVC[*]} (aliases: ${!LOG_ALIASES[*]})"
@@ -746,9 +837,11 @@ show_credentials() {
   fi
 
   local admin_user admin_email admin_pwd
+  local oper_user oper_email oper_pwd
   local cajero_user cajero_pin cajero_app_pwd
   local client_user client_email client_pwd
   admin_user=$(_load_secret ADMIN_USERNAME); admin_email=$(_load_secret ADMIN_EMAIL); admin_pwd=$(_load_secret ADMIN_PASSWORD)
+  oper_user=$(_load_secret OPERADOR_USERNAME); oper_email=$(_load_secret OPERADOR_EMAIL); oper_pwd=$(_load_secret OPERADOR_PASSWORD)
   cajero_user=$(_load_secret CAJERO_USERNAME); cajero_pin=$(_load_secret CAJERO_PIN); cajero_app_pwd=$(_load_secret CAJERO1_APP_PASSWORD)
   client_user=$(_load_secret CLIENTE_USERNAME); client_email=$(_load_secret CLIENTE_EMAIL); client_pwd=$(_load_secret CLIENTE_PASSWORD)
 
@@ -757,8 +850,15 @@ show_credentials() {
 
   printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
     "admin" "${admin_user:-—}" "${admin_email:-—}" "${admin_pwd:-—}" "http://localhost:${PORTS[admin]}"
-  printf "  %-9s ${C_GRAY}%-14s${N} ${C_GRAY}%-26s${N} ${C_GRAY}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
-    "operator" "(no seed)" "crear en Authentik" "asignar grupo: operator" "http://localhost:${PORTS[admin]}"
+  if [[ -n "$oper_user" ]]; then
+    printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
+      "operator" "$oper_user" "${oper_email:-—}" "${oper_pwd:-—}" "http://localhost:${PORTS[admin]}"
+  else
+    # Secretos anteriores a que bootstrap.py sembrara el operador: no se
+    # inventa una credencial que no existe, se dice cómo conseguirla.
+    printf "  %-9s ${C_GRAY}%-14s${N} ${C_GRAY}%-26s${N} ${C_GRAY}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
+      "operator" "(sin sembrar)" "re-ejecuta el bootstrap" "cd auth-poc && python3 bootstrap.py" "http://localhost:${PORTS[admin]}"
+  fi
   printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}PIN: %-39s${N} ${C_MAGENTA}%-22s${N}\n" \
     "cashier" "${cajero_user:-—}" "${cajero_user:-—}@glamour.test" "${cajero_pin:-—}" "http://localhost:${PORTS[pos-frontend]}"
   printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
@@ -766,7 +866,9 @@ show_credentials() {
 
   echo ""
   echo -e "  ${D}Notas:${N}"
-  echo -e "  ${C_GRAY}  · admin/client se autentican con OIDC (Authentik).${N}"
+  echo -e "  ${C_GRAY}  · admin/operator/client se autentican con OIDC (Authentik).${N}"
+  echo -e "  ${C_GRAY}  · operator entra al MISMO panel que admin, sin los ítems adminOnly:${N}"
+  echo -e "  ${C_GRAY}    vende, anula, abre cualquier turno y ajusta inventario.${N}"
   echo -e "  ${C_GRAY}  · cashier teclea PIN en el POS; el backend traduce al App Password.${N}"
   echo -e "  ${C_GRAY}  · Authentik admin: ${C_CYAN}http://localhost:9000/if/admin/${N}"
 }
