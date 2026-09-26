@@ -32,9 +32,21 @@ services:
     extra_hosts:
       # glamour-api (6010) y glamour-pos (6001) corren nativos en el host.
       - "host.docker.internal:host-gateway"
+    # kong.yml es una plantilla (lleva __GATEWAY_SHARED_SECRET__): render.sh
+    # la materializa en /tmp/kong.yml y recién entonces arranca Kong. Si el
+    # secreto falta, el contenedor no levanta — mejor eso que reenviar al
+    # backend sin él y que REQUIRE_GATEWAY lo rechace todo.
+    entrypoint: ["/bin/sh", "-c", "/kong/render.sh && exec /docker-entrypoint.sh kong docker-start"]
     environment:
       KONG_DATABASE: "off"
-      KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
+      # Secreto que Kong añade como X-Gateway-Auth; el mismo valor va en
+      # glamour-go/.env. Vive en ops/gateway/.env (ignorado por git).
+      GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET:?falta GATEWAY_SHARED_SECRET en ops/gateway/.env}
+      # El post-function que valida la audiencia del token corre en el
+      # sandbox de Lua; solo necesita decodificar el payload del JWT.
+      KONG_UNTRUSTED_LUA: sandbox
+      KONG_UNTRUSTED_LUA_SANDBOX_REQUIRES: "cjson.safe,ngx.base64"
       KONG_PROXY_LISTEN: "0.0.0.0:8000"
       KONG_ADMIN_LISTEN: "0.0.0.0:8001"
       KONG_STATUS_LISTEN: "0.0.0.0:8100"
@@ -70,6 +82,7 @@ services:
       KONG_TRACING_SAMPLING_RATE: ${KONG_TRACING_SAMPLING_RATE:-1.0}
     volumes:
       - ./kong.yml:/kong/declarative/kong.yml:ro
+      - ./render.sh:/kong/render.sh:ro
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 15s

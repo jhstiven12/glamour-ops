@@ -1,0 +1,9 @@
+[Unit]
+Description=GLAMOUR — sincroniza las claves de Authentik en Kong
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/johanhome/Documents/GLAMOUR/ops/gateway
+ExecStart=/home/johanhome/Documents/GLAMOUR/ops/gateway/sync-jwks.sh --reload

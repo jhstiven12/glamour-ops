@@ -19,7 +19,9 @@ Lo levanta `./start.sh` junto al resto del stack (aparece en `status` y en
 abiertos**, así que siempre se puede depurar sin el gateway de por medio.
 
 **Quién enruta por él hoy:** los **tres frontends** (storefront, admin-panel y
-pos-frontend). Los puertos directos siguen abiertos para depurar sin el gateway.
+pos-frontend) en el modo gateway, y el stack contenerizado. El dev nativo
+(`ops/native.sh`) va directo a los puertos; con `REQUIRE_GATEWAY=true` esos
+puertos rechazan todo lo que no pase por Kong.
 
 ## Mapa de rutas
 
@@ -33,51 +35,122 @@ http://localhost:8000/pos/…       →  glamour-pos  (host:6001, sin el prefijo
 Los backends corren **nativos** en el host (systemd / `start.sh`), no en Docker;
 por eso cada servicio apunta a `host.docker.internal`.
 
-## Por qué el JWT se aplica donde se aplica
+## Modelo de autorización: deny-by-default
 
-La autorización de esta API es **por método, no por path**: `/api/v1/products`
-es público en GET y admin en POST (`api_router.go:98-124`). Un plugin de Kong se
-aplica a la ruta entera, así que exigir JWT sobre `/api/v1` dejaría la tienda sin
-catálogo.
+**Toda ruta exige JWT salvo las que `kong.yml` abre a propósito.** El catch-all
+de cada servicio (`/api/v1`, `/pos`) lleva `jwt`; las excepciones son rutas con
+`methods` y regex anclados, que Kong prefiere porque casan más campos.
 
-El patrón, entonces:
+La autorización de la API es **por método**: `/api/v1/products` es público en
+GET y admin en POST. Por eso las rutas abiertas declaran el método: un POST al
+mismo path no las casa y cae en el catch-all con JWT.
 
-- una ruta **catch-all sin JWT** por servicio (`/api/v1`),
-- más rutas específicas **con JWT** sobre los prefijos protegidos en todos sus
-  métodos (`/users`, `/wishlist`, `/accounts`, `/accounting`, `/payroll`,
-  `/loyalty`, `/admin`, `/inventory`, `/auth`).
+| Nivel | En Go | En Kong |
+|---|---|---|
+| pública | handler sin `Protect`/`OptionalAuth` | ruta sin `jwt` (`api-publica-get`, `api-publica-post`, `pos-public`) |
+| opcional | `OptionalAuth` | `jwt` + `anonymous: anonimo` (`api-opcional-*`, `api-checkout`) |
+| protegida | `Protect`, `POSAuthenticate*` | catch-all con `jwt` |
 
-El router de Kong resuelve por prefijo más largo, así que `/api/v1/users` (JWT)
-gana sobre `/api/v1` (abierta), y `/api/v1/admin/branches/public` (abierta, la
-consume el POS antes de tener token) gana sobre `/api/v1/admin` (JWT).
+**Contrato verificado por test.** `glamour-go/internal/router/gateway_contract_test.go`
+monta los routers de Go, clasifica sus ~278 rutas *ejecutándolas* y falla si
+alguna no casa con el nivel que le da `kong.yml` (ruta protegida abierta en Kong,
+o pública bloqueada). También exige que todo `jwt` use `kid` y vida máxima, y
+que cualquier `request-transformer` de ruta repita el secreto del gateway.
+**Ruta nueva en Go ⇒ `go test ./internal/router/`.**
 
-En el POS la relación se invierte —casi todo exige token— así que el catch-all
-`/pos` lleva JWT y las excepciones públicas son las rutas concretas
-(`/pos/auth/login`, `/pos/auth/operators`, `/pos/health`).
+### Qué valida el gateway
 
-**Kong no reemplaza la autorización del backend.** Valida firma y expiración,
-nada más. Los roles (`IsAdmin` / `IsStaff` / permisos de cajero) se siguen
-decidiendo en Go, que es donde está el dato: un token de cajero válido atraviesa
-el gateway y es Go quien devuelve 401 en `/admin/dashboard`. El gateway solo
-adelanta el rechazo del token inválido para que no llegue a tocar Mongo.
+- **plugin `jwt`**: firma (clave buscada por el `kid` de la cabecera), `exp`, y
+  `maximum_expiration: 3600` — un token que viva más de 1 h se rechaza.
+- **`post-function` por servicio** (sandbox Lua): `iss`, `iat` no futuro, y que
+  `azp`/`aud` sea una app permitida *para ese servicio*:
+  - API: `glamour-store`, `glamour-admin-panel`, `pos-backend-svc`
+  - POS: `glamour-pos`, `glamour-admin-panel`
+
+  Todas las apps de Authentik firman con la misma clave: sin esto, un token del
+  POS valía en la API de la tienda. En rutas opcionales, un token presente pero
+  inválido se rechaza (igual que `OptionalAuth`). `?token=` en la URL se
+  rechaza salvo en el SSE de inventario.
+- `nbf` **no** se exige en Kong: Authentik no lo emite y el plugin exige que todo
+  claim listado exista. Go lo valida cuando viene.
+
+**Go repite todo** (defensa en profundidad: `OIDC_ALLOWED_CLIENTS`,
+`OIDC_ALLOWED_CLIENTS_POS`) y además decide el rol, que vive en Mongo. Las
+escrituras del POS exigen además un token de la app de la caja: un token del
+panel admin solo lee.
+
+### Nada llega al backend sin pasar por aquí
+
+Kong añade `X-Gateway-Auth: <secreto>` a toda petición (request-transformer con
+`replace` + `add`: pisa lo que mande el cliente). Con `REQUIRE_GATEWAY=true` los
+backends responden 403 a lo que no lo traiga; solo `/health` desde loopback
+queda abierto (start.sh).
+
+- El secreto vive en `ops/gateway/.env` (ignorado por git) y el mismo valor en
+  `glamour-go/.env`. Generarlo: `openssl rand -hex 32`.
+- `kong.yml` es una **plantilla** con `__GATEWAY_SHARED_SECRET__`: `render.sh`
+  la materializa en `/tmp/kong.yml` dentro del contenedor antes de arrancar y
+  antes de cada `kong reload`. No pegar el secreto en `kong.yml`.
+- **Dev nativo** (`ops/native.sh`) va directo a :6010/:6001, así que ahí
+  `REQUIRE_GATEWAY=false`. El compose contenerizado lo pone en `true`.
+
+### Vida de los tokens
+
+| App | Access | Renovación |
+|---|---|---|
+| tienda (`glamour-store`) | 10 min | refresh token (7 d), rotado en cada uso |
+| admin (`glamour-admin-panel`) | 10 min | refresh token (10 h), rotado en cada uso |
+| caja (`glamour-pos`) | 15 min | sesión propia del backend POS (12 h) en cookie HttpOnly |
+
+Authentik **no emite refresh token en el password grant** del PIN (lo atiende
+como client_credentials, `providers/oauth2/views/token.py`). Por eso la caja
+tiene su propia sesión: `POST /pos/auth/refresh` y `/pos/auth/logout` se
+autentican con la cookie `glamour_pos_refresh` (HttpOnly, SameSite=Strict,
+guardada en Redis como hash, rotada en cada uso; reusar una ya consumida revoca
+la sesión entera) y piden a Authentik un access token nuevo con la App password
+del cajero.
+
+Un access token revocado **sigue siendo válido hasta su `exp`**: un JWT se valida
+sin consultar al IdP. La vida corta es la mitigación real.
 
 ### Rotación de la clave de Authentik
 
-El plugin `jwt` de Kong OSS no sabe leer un JWKS remoto —eso es
-`openid-connect`, que es Enterprise— así que la clave pública está incrustada en
-`kong.yml`. Cuando Authentik rote su certificado de firma:
+El plugin `jwt` de Kong OSS no lee JWKS remotos (eso es `openid-connect`,
+Enterprise), así que las claves van incrustadas en `kong.yml`, **una credencial
+por `kid`**. `sync-jwks.sh` las mantiene:
 
 ```bash
-./sync-jwks.sh --reload
+./sync-jwks.sh            # baja el JWKS de cada app y actualiza kong.yml
+./sync-jwks.sh --reload   # además recarga Kong, SOLO si algo cambió
+./sync-jwks.sh --prune    # retira claves que el IdP ya no publica
 ```
 
-Baja el JWKS, extrae la clave, la escribe en `keys/authentik.pem` y en el bloque
-marcado de `kong.yml`, y recarga Kong sin cortar tráfico. **Si el IdP rota y esto
-no se ejecuta, todo endpoint protegido devuelve 401 en el gateway** aunque el
-backend aceptaría el token: ese es el modo de fallo a vigilar.
+Nunca borra una clave sin `--prune`: tras una rotación conviven la vieja y la
+nueva, y los tokens firmados con cualquiera validan. Runbook:
 
-El `key` del consumidor es `http://localhost:9000/` **con barra final**, que es
-el `iss` exacto que emite Authentik. Sin ella, el match falla y todo da 401.
+1. Authentik emite el certificado nuevo y lo asigna a los providers.
+2. El timer (abajo) lo sincroniza en ≤15 min; Kong acepta ambas claves.
+3. Pasada 1 h (vida máxima de un token), `./sync-jwks.sh --prune --reload`.
+
+Timer de systemd (archivos incluidos, se instalan a mano):
+
+```bash
+sudo cp glamour-sync-jwks.service glamour-sync-jwks.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now glamour-sync-jwks.timer
+```
+
+Go no necesita nada: `keyfunc` refresca el JWKS cada hora y ante un `kid`
+desconocido.
+
+### Verificación
+
+```bash
+ops/tests/gateway-authz.sh            # matriz de autorización contra :8000
+DIRECTO=1 ops/tests/gateway-authz.sh  # + bypass (requiere REQUIRE_GATEWAY=true)
+```
+
+Distingue quién rechazó por `X-Kong-Upstream-Latency`: si falta, la petición no
+llegó al backend.
 
 ## Observabilidad
 

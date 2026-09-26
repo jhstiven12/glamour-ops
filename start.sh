@@ -7,7 +7,7 @@
 #  (config + replica set rs0 + health) y luego levanta el resto del stack con
 #  docker compose:
 #    Nativo (systemd): mongo
-#    Docker:           redis, meilisearch, asynqmon, mailpit, wompi-mock,
+#    Docker:           redis, meilisearch, asynqmon, mailpit, wompi-mock, mercadopago-mock,
 #                      gateway (Kong, compose aparte),
 #                      glamour-api, glamour-pos, storefront, admin-panel,
 #                      pos-frontend
@@ -496,6 +496,7 @@ start_all() {
     # Mailpit es el buzón de dev: si no está, los correos transaccionales se
     # pierden en silencio (el mailer no revienta, solo no entrega).
     "mailpit     http://localhost:${PORTS[mailpit]}/livez     20"
+    "mercadopago-mock http://localhost:${PORTS[mercadopago-mock]}/health 20"
     "api         http://localhost:${PORTS[api]}/health       30"
     "pos         http://localhost:${PORTS[pos]}/health        30"
     # Los mismos dos backends, pero por donde entran los frontends. Si el
@@ -598,6 +599,7 @@ show_status() {
     [gateway]="Kong 3.9 (gateway)"
     [asynqmon]="Asynqmon"
     [mailpit]="Mailpit (mock correo)"
+    [mercadopago-mock]="Mercado Pago (mock)"
     [api]="Go (Fiber v2)"
     [pos]="Go (Fiber v2)"
     [storefront]="Next.js 15"
@@ -605,7 +607,7 @@ show_status() {
     [pos-frontend]="React (Vite)"
   )
 
-  local svc_order=(mongo redis meilisearch observability gateway asynqmon mailpit api pos storefront admin pos-frontend)
+  local svc_order=(mongo redis meilisearch observability gateway asynqmon mailpit mercadopago-mock api pos storefront admin pos-frontend)
 
   for svc in "${svc_order[@]}"; do
     local port="${PORTS[$svc]:-—}"
@@ -667,10 +669,11 @@ show_status() {
   echo -e "  ${C_GRAY}Meilisearch:   ${C_CYAN}http://localhost:${PORTS[meilisearch]}/health${N}"
   echo -e "  ${C_GRAY}Asynqmon:      ${C_CYAN}http://localhost:8081${N}"
   echo -e "  ${C_GRAY}Mailpit:       ${C_CYAN}http://localhost:${PORTS[mailpit]} ${D}· SMTP localhost:1025 (todo el correo de dev cae aquí)${N}"
+  echo -e "  ${C_GRAY}Mercado Pago:  ${C_CYAN}http://localhost:${PORTS[mercadopago-mock]}/checkout ${D}· mock de Checkout Pro${N}"
   echo -e "  ${C_GRAY}MongoDB:       ${C_CYAN}mongodb://localhost:${MONGO_PORT} ${D}(nativo · systemd:${MONGO_SERVICE})${N}"
 
   echo ""
-  echo -e "  ${D}Logs: ./start.sh logs <servicio>  (api, pos, storefront, admin, pos-frontend, ...)${N}"
+  echo -e "  ${D}Logs: ./start.sh logs <servicio>  (api, pos, mercadopago, storefront, admin, ...)${N}"
   echo -e "  ${D}Mode: $([[ "${DEV_MODE:-0}" == 1 ]] && echo 'development' || echo 'production')${N}"
 }
 
@@ -695,6 +698,7 @@ run_health() {
     [gateway:pos]="http://localhost:${PORTS[gateway]}/pos/health"
     # Mailpit: /livez responde 200 en cuanto la bandeja acepta SMTP.
     [mailpit]="http://localhost:${PORTS[mailpit]}/livez"
+    [mercadopago-mock]="http://localhost:${PORTS[mercadopago-mock]}/health"
     [api]="http://localhost:${PORTS[api]}/health"
     [pos]="http://localhost:${PORTS[pos]}/health"
     [storefront]="http://localhost:${PORTS[storefront]}"
@@ -702,7 +706,7 @@ run_health() {
     [pos-frontend]="http://localhost:${PORTS[pos-frontend]}"
   )
 
-  for svc in mongo redis meilisearch observability gateway gateway:api gateway:pos mailpit api pos storefront admin pos-frontend; do
+  for svc in mongo redis meilisearch observability gateway gateway:api gateway:pos mailpit mercadopago-mock api pos storefront admin pos-frontend; do
     local url="${HEALTH_URLS[$svc]}"
     local port="${PORTS[$svc]:-—}"
     [[ "$svc" == gateway:* ]] && port="${PORTS[gateway]}"

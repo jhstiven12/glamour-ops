@@ -1,0 +1,10 @@
+[Unit]
+Description=GLAMOUR — sincroniza las claves de Authentik en Kong cada 15 min
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

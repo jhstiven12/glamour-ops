@@ -11,3 +11,6 @@ trendy_*.json
 trendy_*.xlsx
 .pids/
 .vite/
+
+# Secretos locales (gateway, etc.)
+.env

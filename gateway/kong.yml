@@ -8,23 +8,49 @@
 #      /api/v1/…   →  glamour-api  (host:6010)
 #      /pos/…      →  glamour-pos  (host:6001, se le quita el prefijo)
 #
-#  ── Cómo se decide qué exige JWT ─────────────────────────────────────────
+#  ESTE ARCHIVO ES UNA PLANTILLA: `__GATEWAY_SHARED_SECRET__` lo sustituye
+#  render.sh dentro del contenedor (ver docker-compose.yml). No pegar aquí el
+#  secreto: el archivo se versiona.
+#
+#  ── Deny-by-default ──────────────────────────────────────────────────────
+#
+#  Toda ruta exige JWT salvo las que se abren aquí a propósito. El catch-all
+#  de cada servicio lleva `jwt`; las excepciones son rutas con `methods` y
+#  regex anclados, que Kong prefiere porque casan más campos (método + path).
 #
 #  La autorización de esta API es POR MÉTODO, no por path: `/api/v1/products`
-#  es público en GET y admin en POST (api_router.go:98-124). Un plugin de
-#  Kong se aplica a la ruta entera, así que exigir JWT sobre `/api/v1` dejaría
-#  la tienda sin catálogo.
+#  es público en GET y admin en POST. Por eso las rutas abiertas declaran el
+#  método: un POST a ese mismo path no las casa y cae en el catch-all.
 #
-#  El patrón es entonces: una ruta catch-all SIN jwt por servicio, más rutas
-#  específicas CON jwt sobre los prefijos que están protegidos en todos sus
-#  métodos. El router de Kong resuelve por prefijo más largo, así que
-#  `/api/v1/users` (jwt) gana sobre `/api/v1` (abierta), y a su vez
-#  `/api/v1/admin/branches/public` (abierta) gana sobre `/api/v1/admin` (jwt).
+#  Tres niveles, espejo de los middlewares de Go:
+#    - pública  (sin jwt)          → handler sin Protect/OptionalAuth
+#    - opcional (jwt + anonymous)  → OptionalAuth: sin token pasa como
+#                                    anónimo; con token, se valida igual
+#    - protegida (jwt)             → Protect / POSAuthenticate*
 #
-#  El gateway NO reemplaza la autorización del backend: valida firma y
-#  expiración, nada más. Los roles (IsAdmin/IsStaff) siguen decidiéndose en
-#  Go, que es donde está el dato. Kong solo adelanta el rechazo del token
-#  inválido para que no llegue a tocar Mongo.
+#  glamour-go/internal/router/gateway_contract_test.go monta los routers de
+#  Go, clasifica sus 278 rutas ejecutándolas y FALLA si alguna no casa con el
+#  nivel que le da este archivo. Ruta nueva en Go ⇒ correr ese test.
+#
+#  ── Qué valida el gateway ────────────────────────────────────────────────
+#
+#  plugin jwt : firma (clave por `kid`), `exp`, vida máxima 1 h.
+#  post-function por servicio : `iss`, `iat` no futuro, y que `azp`/`aud`
+#               sea una app permitida para ESE servicio (un token del POS no
+#               vale en la API de la tienda). Rechaza `?token=` fuera del SSE.
+#  Go repite todo esto (defensa en profundidad) y además decide el rol, que
+#  vive en Mongo.
+#
+#  `nbf` NO se exige aquí: Authentik no lo emite, y el plugin jwt exige que
+#  todo claim listado exista. Go lo valida cuando viene.
+#
+#  ── Nada llega al backend sin pasar por aquí ─────────────────────────────
+#
+#  request-transformer añade X-Gateway-Auth con el secreto compartido
+#  (`replace` + `add`: pisa lo que mande el cliente). Con REQUIRE_GATEWAY el
+#  backend rechaza lo que no lo traiga. Ojo: un request-transformer DE RUTA
+#  reemplaza al global — la ruta que tenga uno propio debe repetir la
+#  cabecera (el test de contrato lo comprueba).
 #
 #  ── preserve_host ────────────────────────────────────────────────────────
 #
@@ -37,24 +63,22 @@
 #  URLs que resuelven a través del propio gateway.
 #
 #  ── Mantenimiento ────────────────────────────────────────────────────────
-#  La clave pública de Authentik está incrustada abajo. Cuando el IdP rote su
-#  certificado, `./sync-jwks.sh --reload` la actualiza y recarga Kong.
+#  Las claves públicas de Authentik están incrustadas abajo, una por `kid`.
+#  sync-jwks.sh las mantiene (timer cada 15 min; ver README).
 # ═══════════════════════════════════════════════════════════════════════════
 
 _format_version: "3.0"
 _transform: true
 
-# ── Consumidor único: cualquier token emitido por Authentik ────────────────
-#
-# El plugin jwt casa el claim `iss` del token contra `key`. Authentik emite
-# iss = "http://localhost:9000/" (con barra final — el discovery lo confirma;
-# sin ella el match falla y todo devuelve 401).
 consumers:
+  # Cualquier token firmado por Authentik. El plugin jwt busca la credencial
+  # por el `kid` de la cabecera del token (key_claim_name: kid): pueden
+  # convivir varias claves durante una rotación.
   - username: authentik
     jwt_secrets:
-      - key: "http://localhost:9000/"
+      # BEGIN-AUTHENTIK-KEYS (lo reescribe sync-jwks.sh — no editar a mano)
+      - key: "1dbfe4e686391e7659f6888c29499884"
         algorithm: RS256
-        # BEGIN-AUTHENTIK-KEY (la reescribe sync-jwks.sh — no editar a mano)
         rsa_public_key: |
           -----BEGIN PUBLIC KEY-----
           MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEApQqLo1tPpSUI1QaJ2oTh
@@ -70,7 +94,11 @@ consumers:
           hN8a0PPtJfwp0SoR1wjPPaQuWNcpmkJ1j+WaUSnmW7VfxLaqAeMPnlmvG+/BxFXZ
           1X7qCX74KYb3PQskCIUY5J8CAwEAAQ==
           -----END PUBLIC KEY-----
-        # END-AUTHENTIK-KEY
+      # END-AUTHENTIK-KEYS
+
+  # Consumidor de las rutas con autenticación opcional: sin token (o con uno
+  # inválido) la petición pasa como "anonimo" y el backend decide.
+  - username: anonimo
 
 services:
   # ═══════════════════════════════════════════════════════════════════════
@@ -83,29 +111,158 @@ services:
     connect_timeout: 5000
     write_timeout: 60000
     read_timeout: 60000
+    plugins:
+      # Audiencia: qué apps pueden llamar a ESTA API. Espejo de
+      # OIDC_ALLOWED_CLIENTS en glamour-go/.env.
+      - name: post-function
+        config:
+          access:
+            - |
+              local ruta = kong.router.get_route()
+              if kong.request.get_query_arg("token") ~= nil and not (ruta and ruta.name == "api-inventory-events") then
+                return kong.response.exit(400, { message = "El token no va en la URL: usa la cabecera Authorization." })
+              end
+              local token = kong.ctx.shared.authenticated_jwt_token
+              if not token then
+                -- Ruta opcional: sin token pasa como "anonimo", pero un
+                -- token presente e inválido (firma, vencido, >1 h) se
+                -- rechaza igual que en OptionalAuth de Go.
+                local consumidor = kong.client.get_consumer()
+                if consumidor and consumidor.username == "anonimo" and kong.request.get_header("authorization") then
+                  return kong.response.exit(401, { message = "Token inválido o expirado." })
+                end
+                return
+              end
+              local cjson = require "cjson.safe"
+              local b64 = require "ngx.base64"
+              local tramo = token:match("^[^.]+%.([^.]+)%.")
+              local claims = tramo and cjson.decode(b64.decode_base64url(tramo) or "")
+              if type(claims) ~= "table" then
+                return kong.response.exit(401, { message = "Token inválido." })
+              end
+              if claims.iss ~= "http://localhost:9000/" then
+                return kong.response.exit(401, { message = "Emisor del token no reconocido." })
+              end
+              if type(claims.iat) == "number" and claims.iat > os.time() + 30 then
+                return kong.response.exit(401, { message = "Token emitido en el futuro." })
+              end
+              local permitidos = { ["glamour-store"] = true, ["glamour-admin-panel"] = true, ["pos-backend-svc"] = true }
+              if permitidos[claims.azp] then return end
+              local aud = claims.aud
+              if type(aud) == "string" then aud = { aud } end
+              if type(aud) == "table" then
+                for _, a in ipairs(aud) do
+                  if permitidos[a] then return end
+                end
+              end
+              return kong.response.exit(401, { message = "Token emitido para otra aplicación." })
     routes:
-      # ── Catch-all público ───────────────────────────────────────────────
-      # Productos, búsqueda, checkout de invitado, webhook de Wompi, reseñas…
-      # Todo lo que el storefront consume sin sesión. La autorización de los
-      # métodos de escritura la sigue haciendo Go.
+      # ── Catch-all: todo lo demás exige token ────────────────────────────
       - name: api-v1
         paths: ["/api/v1"]
         strip_path: false
         preserve_host: true
+        plugins:
+          - &jwt-obligatorio
+            name: jwt
+            config:
+              key_claim_name: kid
+              claims_to_verify: [exp]
+              # Ningún token vive más de 1 h: los de la tienda y el admin
+              # duran 10 min y los de la caja 15 (auth-poc/bootstrap.py).
+              # Un token de larga vida robado deja de servir aquí.
+              maximum_expiration: 3600
+              run_on_preflight: false
 
-      # Checkout de invitado: la puerta abierta más golpeable de la API. Crear
-      # un pedido es anónimo y cada llamada escribe en base y consulta
-      # productos (api_router.go:158-167). Necesita ruta propia porque el
-      # límite del catch-all —pensado para navegar el catálogo— es demasiado
-      # generoso para un endpoint de escritura.
-      #
-      # El backend ya limita a 1/s por IP; esto es la barrera de delante, para
-      # que una ráfaga no llegue siquiera a tocar Mongo.
-      - name: api-orders
-        paths: ["/api/v1/orders"]
+      # ── GET públicos: catálogo, contenido y configuración de la tienda ──
+      - name: api-publica-get
+        methods: [GET, HEAD]
+        paths:
+          - "~/api/v1/health$"
+          - "~/api/v1/search$"
+          - "~/api/v1/feed/stats$"
+          - "~/api/v1/(brands|banners|bundles|articles|categories|hero-slides|social-videos)/?$"
+          - "~/api/v1/categories/tree$"
+          - "~/api/v1/(brands|bundles|articles|categories)/[^/]+$"
+          - "~/api/v1/bundles/for-product/[^/]+$"
+          - "~/api/v1/reviews/product/[^/]+$"
+          - "~/api/v1/settings/(social|returns|checkout|payments|shipping|marketing)$"
+          - "~/api/v1/cart/recover/[^/]+$"
+          - "~/api/v1/payments/status/[^/]+$"
+          # El POS lista sucursales ANTES de tener token, para pintar el
+          # selector de la pantalla de login.
+          - "~/api/v1/admin/branches/public$"
+        strip_path: false
+        preserve_host: true
+
+      # Excepción dentro de /articles/<slug>: /articles/admin es el listado
+      # del panel (incluye borradores). Mismo método y mismo tipo de path que
+      # api-publica-get, así que desempata regex_priority.
+      - name: api-articulos-admin
+        methods: [GET, HEAD]
+        paths: ["~/api/v1/articles/admin/?$"]
+        regex_priority: 10
+        strip_path: false
+        preserve_host: true
+        plugins: [*jwt-obligatorio]
+
+      # ── POST públicos ───────────────────────────────────────────────────
+      # Webhooks de pago (firmados por Wompi/MercadoPago, se validan en Go),
+      # cupón, newsletter y los logs del navegador.
+      - name: api-publica-post
+        methods: [POST]
+        paths:
+          - "~/api/v1/logs/?$"
+          - "~/api/v1/coupons/validate$"
+          - "~/api/v1/payments/(initiate|webhook|mercadopago)$"
+          - "~/api/v1/newsletter/(subscribe|unsubscribe)$"
+        strip_path: false
+        preserve_host: true
+
+      # ── Autenticación opcional (OptionalAuth en Go) ─────────────────────
+      # Catálogo personalizado, seguimiento de pedido de invitado, reseñas y
+      # carrito abandonado: funcionan sin sesión, pero si llega token se
+      # valida aquí igual que en cualquier ruta protegida.
+      - name: api-opcional-get
+        methods: [GET, HEAD]
+        paths:
+          - "~/api/v1/products/?$"
+          - "~/api/v1/products/[^/]+$"
+          - "~/api/v1/products/scan/[^/]+$"
+          - "~/api/v1/orders/[^/]+$"
         strip_path: false
         preserve_host: true
         plugins:
+          - &jwt-opcional
+            name: jwt
+            config:
+              key_claim_name: kid
+              claims_to_verify: [exp]
+              maximum_expiration: 3600
+              anonymous: anonimo
+              run_on_preflight: false
+
+      - name: api-opcional-post
+        methods: [POST]
+        paths:
+          - "~/api/v1/products/[^/]+/notify-restock$"
+          - "~/api/v1/cart/track$"
+          - "~/api/v1/reviews/product/[^/]+$"
+        strip_path: false
+        preserve_host: true
+        plugins: [*jwt-opcional]
+
+      # Checkout de invitado: la puerta abierta más golpeable de la API. Crear
+      # un pedido es anónimo y cada llamada escribe en base y consulta
+      # productos. El backend ya limita a 1/s por IP; esto es la barrera de
+      # delante, para que una ráfaga no llegue siquiera a tocar Mongo.
+      - name: api-checkout
+        methods: [POST]
+        paths: ["~/api/v1/orders/?$"]
+        strip_path: false
+        preserve_host: true
+        plugins:
+          - *jwt-opcional
           - name: rate-limiting
             config:
               minute: 30
@@ -118,79 +275,28 @@ services:
                 database: 3
                 timeout: 2000
 
-      # ── Prefijos 100% protegidos ────────────────────────────────────────
-      # Cada uno corresponde a un grupo montado con mw.Protect sobre TODAS
-      # sus rutas. Si alguno gana un endpoint público, hay que sacarlo de
-      # aquí o añadirle una ruta abierta más específica.
-      - name: api-auth            # auth.Profile / me / UpdateProfile
-        paths: ["/api/v1/auth"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      - name: api-users
-        paths: ["/api/v1/users"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      - name: api-wishlist
-        paths: ["/api/v1/wishlist"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      - name: api-accounts
-        paths: ["/api/v1/accounts"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      - name: api-accounting      # vouchers, reportes, bancos
-        paths: ["/api/v1/accounting"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      - name: api-payroll
-        paths: ["/api/v1/payroll"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      - name: api-loyalty
-        paths: ["/api/v1/loyalty"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      - name: api-admin
-        paths: ["/api/v1/admin"]
-        strip_path: false
-        preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
-
-      # Excepción dentro de /admin: el POS lista sucursales ANTES de tener
-      # token, para pintar el selector de la pantalla de login
-      # (api_router.go:352). Prefijo más largo ⇒ gana sobre api-admin.
-      - name: api-admin-branches-public
-        paths: ["/api/v1/admin/branches/public"]
-        strip_path: false
-        preserve_host: true
-
-      # SSE de inventario en tiempo real. response_buffering:false es
-      # obligatorio: con el buffering por defecto Kong retiene el stream y
-      # los eventos de stock llegarían a ráfagas o no llegarían.
+      # SSE de inventario en tiempo real. EventSource no manda cabeceras, así
+      # que el token viaja en ?token= (único sitio donde se permite).
+      # response_buffering:false es obligatorio: con el buffering por defecto
+      # Kong retiene el stream y los eventos llegarían a ráfagas o nunca.
       - name: api-inventory-events
-        paths: ["/api/v1/inventory"]
+        methods: [GET]
+        paths: ["~/api/v1/inventory/events$"]
         strip_path: false
         preserve_host: true
         response_buffering: false
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+        plugins:
+          - name: jwt
+            config:
+              key_claim_name: kid
+              claims_to_verify: [exp]
+              maximum_expiration: 3600
+              uri_param_names: [token]
+              run_on_preflight: false
 
       # ── Rutas de raíz (fuera de /api/v1) ────────────────────────────────
       # Feeds de Merchant Center / Search Console e imágenes subidas: las
-      # sirve la misma API en la raíz (api_router.go:63-66).
+      # sirve la misma API en la raíz.
       - name: api-root-public
         paths: ["/feed", "/sitemap.xml", "/robots.txt", "/uploads", "/health"]
         strip_path: false
@@ -200,27 +306,71 @@ services:
   #  glamour-pos — caja
   #
   #  El POS no usa prefijo: el frontend habla contra host:6001/sales,
-  #  /sessions, … (pos_router.go:39-41). Para colgarlo del mismo gateway se
-  #  le antepone /pos y se quita con strip_path, dejando ese contrato intacto
-  #  del lado del backend.
+  #  /sessions, … Para colgarlo del mismo gateway se le antepone /pos y se
+  #  quita con strip_path, dejando ese contrato intacto del lado del backend.
   # ═══════════════════════════════════════════════════════════════════════
   - name: glamour-pos
     url: http://host.docker.internal:6001
     connect_timeout: 5000
     write_timeout: 60000
     read_timeout: 60000
+    plugins:
+      # Espejo de OIDC_ALLOWED_CLIENTS_POS: la caja y el panel admin (que lee
+      # ventas y turnos). Cuál de los dos puede ESCRIBIR lo decide Go
+      # (POSAuthenticate exige un token de la caja).
+      - name: post-function
+        config:
+          access:
+            - |
+              if kong.request.get_query_arg("token") ~= nil then
+                return kong.response.exit(400, { message = "El token no va en la URL: usa la cabecera Authorization." })
+              end
+              local token = kong.ctx.shared.authenticated_jwt_token
+              if not token then
+                -- Ruta opcional: sin token pasa como "anonimo", pero un
+                -- token presente e inválido (firma, vencido, >1 h) se
+                -- rechaza igual que en OptionalAuth de Go.
+                local consumidor = kong.client.get_consumer()
+                if consumidor and consumidor.username == "anonimo" and kong.request.get_header("authorization") then
+                  return kong.response.exit(401, { message = "Token inválido o expirado." })
+                end
+                return
+              end
+              local cjson = require "cjson.safe"
+              local b64 = require "ngx.base64"
+              local tramo = token:match("^[^.]+%.([^.]+)%.")
+              local claims = tramo and cjson.decode(b64.decode_base64url(tramo) or "")
+              if type(claims) ~= "table" then
+                return kong.response.exit(401, { message = "Token inválido." })
+              end
+              if claims.iss ~= "http://localhost:9000/" then
+                return kong.response.exit(401, { message = "Emisor del token no reconocido." })
+              end
+              if type(claims.iat) == "number" and claims.iat > os.time() + 30 then
+                return kong.response.exit(401, { message = "Token emitido en el futuro." })
+              end
+              local permitidos = { ["glamour-pos"] = true, ["glamour-admin-panel"] = true }
+              if permitidos[claims.azp] then return end
+              local aud = claims.aud
+              if type(aud) == "string" then aud = { aud } end
+              if type(aud) == "table" then
+                for _, a in ipairs(aud) do
+                  if permitidos[a] then return end
+                end
+              end
+              return kong.response.exit(401, { message = "Token emitido para otra aplicación." })
     routes:
-      # Aquí la relación se invierte respecto a la API: en el POS casi todo
-      # exige token, así que el catch-all es el que lleva jwt y las
+      # En el POS casi todo exige token: el catch-all lleva jwt y las
       # excepciones públicas son las rutas específicas.
       - name: pos-all
         paths: ["/pos"]
         strip_path: true
         preserve_host: true
-        plugins: [{ name: jwt, config: { key_claim_name: iss, claims_to_verify: ["exp"], run_on_preflight: false } }]
+        plugins: [*jwt-obligatorio]
 
-      # Login por PIN y listado de operadores: públicos por definición — es
-      # lo que el cajero toca antes de tener token (pos_router.go:45-60).
+      # Lo que el cajero toca antes de tener token: la lista de operadores,
+      # el login por PIN, y la renovación/cierre de sesión (el refresh token
+      # viaja en una cookie HttpOnly, no hay access token que mandar).
       #
       # OJO con el strip_path aquí: quita TODO el prefijo que casó, no solo
       # "/pos". Con paths literales y strip_path:true, /pos/auth/operators
@@ -230,15 +380,24 @@ services:
       - name: pos-public
         paths:
           - "~/pos/(?<rest>auth/login)$"
+          - "~/pos/(?<rest>auth/refresh)$"
+          - "~/pos/(?<rest>auth/logout)$"
           - "~/pos/(?<rest>auth/operators)$"
           - "~/pos/(?<rest>health)$"
         strip_path: false
         preserve_host: true
         plugins:
+          # Reemplaza al request-transformer global: por eso repite el
+          # secreto del gateway y el borrado de X-Forwarded-Host.
           - name: request-transformer
             config:
+              remove:
+                headers: [X-Forwarded-Host]
               replace:
                 uri: "/$(uri_captures['rest'])"
+                headers: ["X-Gateway-Auth:__GATEWAY_SHARED_SECRET__"]
+              add:
+                headers: ["X-Gateway-Auth:__GATEWAY_SHARED_SECRET__"]
           # Techo de caudal para el login por PIN. El límite que de verdad
           # protege es el del backend (0.2/s por IP+usuario): distingue al
           # cajero que se equivoca del ataque, porque lee el username del
@@ -256,7 +415,6 @@ services:
                 port: 6379
                 database: 3
                 timeout: 2000
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Plugins globales
@@ -351,11 +509,35 @@ plugins:
   # es el original (localhost:8000) y produce URLs que resuelven por el propio
   # gateway. Ningún punto del backend Go lee X-Forwarded-Host, así que
   # eliminarla no le quita información a nadie.
+  #
+  # ── Secreto del gateway ─────────────────────────────────────────────────
+  # X-Gateway-Auth prueba ante el backend que la petición pasó por aquí (ver
+  # REQUIRE_GATEWAY en glamour-go). `replace` pisa el valor si el cliente lo
+  # manda y `add` lo pone si no: siempre llega el nuestro. El marcador lo
+  # sustituye render.sh al arrancar el contenedor.
   - name: request-transformer
     config:
       remove:
         headers:
           - X-Forwarded-Host
+      replace:
+        headers:
+          - "X-Gateway-Auth:__GATEWAY_SHARED_SECRET__"
+      add:
+        headers:
+          - "X-Gateway-Auth:__GATEWAY_SHARED_SECRET__"
+
+  # ── Cabeceras de seguridad de respuesta ─────────────────────────────────
+  # Las API devuelven JSON: nada de esto molesta a un cliente legítimo y
+  # corta el sniffing de tipos y el embebido en iframes. HSTS se añade en
+  # producción (solo tiene sentido con TLS; ver README).
+  - name: response-transformer
+    config:
+      add:
+        headers:
+          - "X-Content-Type-Options:nosniff"
+          - "Referrer-Policy:strict-origin-when-cross-origin"
+          - "X-Frame-Options:DENY"
 
   # ── Log de acceso ───────────────────────────────────────────────────────
   # Un registro por petición hacia Vector (:9880), que lo normaliza al mismo

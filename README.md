@@ -18,7 +18,8 @@
 
 ```
 ops/
-├── 📜 start.sh                     # Orquestador de servicios
+├── 📜 start.sh                     # Orquestador Docker + Mongo nativo
+├── 📜 native.sh                    # Arranque completo sin Docker
 ├── 📘 CLAUDE.md                    # Documento de arquitectura del sistema
 ├── 📘 README.md                    # Este archivo
 │
@@ -139,6 +140,10 @@ python3 fix_shade_colors.py --apply  # aplicar cambios
 
 ```bash
 ./start.sh              # ▶ Inicia todos los servicios
+./native.sh start       # ▶ Inicia toda la aplicación sin Docker
+./native.sh status      # 📊 Estado de API, frontends e infraestructura
+./native.sh creds       # 🔑 Credenciales de prueba por rol
+./native.sh stop-infra  # ⏹ Detiene MongoDB, Redis y Meilisearch
 ./start.sh stop         # ⏹ Detiene todo (kill + libera puertos)
 ./start.sh restart      # 🔄 Reinicio robusto (verify ports free)
 ./start.sh status       # 📊 Estado + URLs + repos GitHub
@@ -147,10 +152,30 @@ python3 fix_shade_colors.py --apply  # aplicar cambios
 ./start.sh creds        # 🔑 Credenciales de prueba por rol
 ```
 
+### Inicio nativo
+
+Desde la raíz del proyecto: `./ops/native.sh start`.
+Requiere Go, Node/npm, curl, setsid, ss, MongoDB con replica set, mongosh,
+Redis (`redis-cli`/`redis-server`) o Valkey (`valkey-cli`/`valkey-server`); Meilisearch necesita un servicio accesible o su binario local.
+Authentik debe estar disponible en las URLs configuradas en `glamour-go/.env`.
+Las dependencias npm deben estar instaladas en los tres frontends.
+
+El modo nativo usa los puertos 6010, 6001, 3000–3002 y 3101–3102.
+Si el stack Docker ocupa esos puertos, ejecuta `./ops/start.sh stop` antes
+para cambiar de modo. El lanzador no detiene procesos ajenos automáticamente.
+Admin y POS usan proxies directos a los backends mediante `GLAMOUR_NATIVE=1`.
+Antes de iniciar la aplicación, el lanzador sincroniza todo el catálogo desde MongoDB
+hacia Meilisearch y espera su confirmación para evitar búsquedas incompletas.
+El arranque verifica HTTP y termina con error si un servicio falla;
+los logs quedan en `logs/native/`. `./ops/native.sh stop` detiene los procesos
+iniciados, incluso si el arranque anterior quedó incompleto.
+
+Validación del lanzador: `python3 -m unittest discover -s ops/tests -p test_native.py`.
+
 ### Orden de inicio
 
 ```
-MongoDB → Redis → Meilisearch → Backend API + POS → Storefront → Admin → POS Frontend
+MongoDB nativo → Redis → Meilisearch → mock Mercado Pago → API + POS → Storefront → Admin → POS Frontend
 ```
 
 ---

@@ -178,6 +178,9 @@ services:
       - ./glamour-go/.env
     environment:
       - PORT=6010
+      # Detrás de Kong (ops/gateway): rechaza lo que no traiga X-Gateway-Auth.
+      # El secreto viene de glamour-go/.env (GATEWAY_SHARED_SECRET).
+      - REQUIRE_GATEWAY=true
       # MongoDB nativo (systemd) en el host. directConnection evita que el
       # driver intente resolver el host anunciado del replica set (rs0).
       - MONGODB_URI=mongodb://host.docker.internal:27017/glamour?directConnection=true
@@ -242,6 +245,7 @@ services:
     environment:
       - PORT=6001
       - POS_PORT=6001
+      - REQUIRE_GATEWAY=true
       # MongoDB nativo (systemd) en el host — ver glamour-api.
       - MONGODB_URI=mongodb://host.docker.internal:27017/glamour?directConnection=true
       - REDIS_URL=redis://redis:6379
@@ -262,7 +266,9 @@ services:
       - OIDC_JWKS_URL=http://host.docker.internal:9000/application/o/glamour-pos/jwks/
       - S2S_TOKEN_URL=http://host.docker.internal:9000/application/o/token/
       - ALLOWED_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:3002
-      - MAIN_API_URL=http://glamour-api:6010/api/v1
+      # S2S hacia la API también por el gateway: con REQUIRE_GATEWAY la API
+      # no acepta llamadas directas, ni siquiera desde la red interna.
+      - MAIN_API_URL=http://glamour-kong:8000/api/v1
     depends_on:
       redis:
         condition: service_healthy
@@ -287,10 +293,11 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=production
-      - API_URL=http://glamour-api:6010/api/v1
-      - IMAGE_HOST=http://glamour-api:6010
-      - NEXT_PUBLIC_IMAGE_HOST=http://localhost:6010
-      - NEXT_PUBLIC_API_URL=http://localhost:6010/api/v1
+      # SSR y navegador por el gateway (Kong), igual que en dev.
+      - API_URL=http://glamour-kong:8000/api/v1
+      - IMAGE_HOST=http://glamour-kong:8000
+      - NEXT_PUBLIC_IMAGE_HOST=http://localhost:8000
+      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
     depends_on:
       glamour-api:
         condition: service_healthy
