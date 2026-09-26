@@ -415,6 +415,48 @@ services:
                 port: 6379
                 database: 3
                 timeout: 2000
+  # ═══════════════════════════════════════════════════════════════════════
+  #  authentik-revoke — SOLO la revocación de tokens (RFC 7009)
+  #
+  #  Authentik da CORS en /token, /userinfo y /jwks, pero NO en /revoke: el
+  #  navegador no puede revocar el refresh token al cerrar sesión. Y el logout
+  #  de Authentik borra los access tokens, no los refresh (signals.py): sin
+  #  esto, un refresh copiado sobrevive al logout 7 días (tienda) o 10 h
+  #  (admin). Kong le pone el CORS de los frontends a ese único endpoint.
+  #  No lleva el secreto del gateway (no es nuestro backend): su propio
+  #  request-transformer reemplaza al global y solo borra cabeceras.
+  # ═══════════════════════════════════════════════════════════════════════
+  - name: authentik-revoke
+    url: http://host.docker.internal:9000
+    connect_timeout: 5000
+    read_timeout: 10000
+    write_timeout: 10000
+    routes:
+      - name: idp-revoke
+        paths: ["/idp/revoke"]
+        methods: [POST, OPTIONS]
+        strip_path: true
+        preserve_host: false
+        plugins:
+          - name: request-transformer
+            config:
+              remove:
+                headers: [X-Forwarded-Host, X-Gateway-Auth]
+              # Con la barra final: sin ella Authentik responde 405, y Kong
+              # la pierde al combinar el path del servicio con strip_path.
+              replace:
+                uri: /application/o/revoke/
+          - name: rate-limiting
+            config:
+              minute: 60
+              policy: redis
+              limit_by: ip
+              fault_tolerant: true
+              redis:
+                host: glamour-redis
+                port: 6379
+                database: 3
+                timeout: 2000
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Plugins globales
