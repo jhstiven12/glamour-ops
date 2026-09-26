@@ -1,10 +1,13 @@
 # ═══════════════════════════════════════════════════════════════════════════
 #  GLAMOUR — Docker Compose unificado
 #
-#  Levanta TODO el stack con un solo comando:
-#    docker compose up -d                      # modo producción (build)
-#    docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
-#                                             # modo desarrollo (hot reload)
+#  Se levanta con ./start.sh (desde la raíz de GLAMOUR o desde ops/). A mano,
+#  SIEMPRE con la raíz como directorio de proyecto — las rutas de este archivo
+#  (./glamour-go, ./storefront-next, ./uploads…) son relativas a la raíz:
+#    docker compose --project-directory .. -f docker-compose.yml up -d   # desde ops/
+#    docker compose --project-directory .. -f docker-compose.yml \
+#                   -f docker-compose.dev.yml up -d                      # hot reload
+#  Sin --project-directory falla con "env file ./glamour-go/.env not found".
 #
 #  Servicios:
 #    Infra:       redis, meilisearch, asynqmon, mailpit (mock de correo),
@@ -29,8 +32,16 @@
 #  Authentik (IdP OIDC) se levanta aparte:
 #    cd auth-poc && docker compose up -d
 #
-#  Variables de entorno: ./glamour-go/.env (autoload por env_file)
+#  Variables de entorno: <raíz>/glamour-go/.env (autoload por env_file)
+#
+#  Gateway: glamour-api y glamour-pos corren con REQUIRE_GATEWAY=true, así que
+#  Kong (ops/gateway) es obligatorio; ./start.sh lo levanta y lo espera.
 # ═══════════════════════════════════════════════════════════════════════════
+
+# Nombre fijo: define la red `glamour_default`, a la que se une Kong
+# (ops/gateway/docker-compose.yml la declara externa). Sin esto el proyecto
+# toma el nombre de la carpeta desde la que se invoque y Kong queda aislado.
+name: glamour
 
 services:
   # ── Infraestructura ──────────────────────────────────────────────────────
@@ -246,6 +257,9 @@ services:
       - PORT=6001
       - POS_PORT=6001
       - REQUIRE_GATEWAY=true
+      # El POS llama /api/pos/… en su propio origen (nginx → Kong): ahí viaja
+      # la cookie HttpOnly del turno.
+      - POS_COOKIE_PATH=/api/pos/auth
       # MongoDB nativo (systemd) en el host — ver glamour-api.
       - MONGODB_URI=mongodb://host.docker.internal:27017/glamour?directConnection=true
       - REDIS_URL=redis://redis:6379
@@ -287,6 +301,17 @@ services:
     build:
       context: ./storefront-next
       dockerfile: Dockerfile
+      # Next hornea NEXT_PUBLIC_* al compilar: los valores públicos de cada
+      # entorno llegan aquí (ver "Valores públicos" en .env.example de ops).
+      args:
+        IMAGE_HOST: http://glamour-kong:8000
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api/v1}
+        NEXT_PUBLIC_IMAGE_HOST: ${PUBLIC_IMAGE_HOST:-http://localhost:8000}
+        NEXT_PUBLIC_SITE_URL: ${STORE_URL:-http://localhost:3000}
+        NEXT_PUBLIC_OIDC_AUTHORITY: ${OIDC_PUBLIC_URL:-http://localhost:9000}/application/o/glamour-store/
+        NEXT_PUBLIC_OIDC_REDIRECT_URI: ${STORE_URL:-http://localhost:3000}/auth/callback
+        NEXT_PUBLIC_WOMPI_PUBLIC_KEY: ${WOMPI_PUBLIC_KEY:-}
+        NEXT_PUBLIC_WHATSAPP_CHECKOUT_NUMBER: ${WHATSAPP_CHECKOUT_NUMBER:-}
     container_name: glamour-storefront
     restart: unless-stopped
     ports:
@@ -311,6 +336,15 @@ services:
     build:
       context: ./admin-panel
       dockerfile: Dockerfile
+      # Vite hornea VITE_* al compilar. URLs absolutas: el admin arma las de
+      # las imágenes desde VITE_MAIN_API_URL.
+      args:
+        VITE_MAIN_API_URL: ${PUBLIC_API_URL:-http://localhost:8000/api/v1}
+        VITE_POS_API_URL: ${PUBLIC_POS_URL:-http://localhost:8000/pos}
+        VITE_OIDC_AUTHORITY: ${OIDC_PUBLIC_URL:-http://localhost:9000}/
+        VITE_OIDC_METADATA_URL: ${OIDC_PUBLIC_URL:-http://localhost:9000}/application/o/glamour-admin/.well-known/openid-configuration
+        VITE_OIDC_REDIRECT_URI: ${ADMIN_URL:-http://localhost:3001}/auth/callback
+        VITE_STORE_URL: ${STORE_URL:-http://localhost:3000}
     container_name: glamour-admin
     restart: unless-stopped
     ports:
@@ -328,6 +362,8 @@ services:
     build:
       context: ./pos-frontend
       dockerfile: Dockerfile
+      # Sin build args: el POS habla con su propio origen (/api/pos,
+      # /api/main, /uploads) y su nginx lo lleva al gateway.
     container_name: glamour-pos-frontend
     restart: unless-stopped
     ports:

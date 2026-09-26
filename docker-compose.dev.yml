@@ -1,10 +1,11 @@
 # ═══════════════════════════════════════════════════════════════════════════
 #  GLAMOUR — Docker Compose override para DESARROLLO (hot reload)
 #
-#  Uso:
-#    docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
-#  o vía start.sh:
+#  Uso (vía start.sh, recomendado):
 #    ./start.sh dev
+#  A mano, desde ops/ y con la raíz como directorio de proyecto:
+#    docker compose --project-directory .. -f docker-compose.yml \
+#                   -f docker-compose.dev.yml up -d
 #
 #  Cambios:
 #    - Backends Go: monta código fuente, usa air/go run con live rebuild
