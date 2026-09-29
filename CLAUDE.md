@@ -27,6 +27,7 @@ GLAMOUR/
 ├── storefront-next/         # Tienda online (Next.js 15)
 ├── admin-panel/             # Dashboard admin (React 18 + Vite)
 ├── pos-frontend/            # Punto de venta (React 18 + Vite)
+├── print-agent/             # Agente de impresión local (Go, servicio Windows)
 ├── ops/                     # Scripts de importación, fix, orquestador
 ├── auth-poc/                # Bootstrap Authentik (IdP OIDC)
 ├── backend/                 # → symlink a uploads (archivos estáticos)
@@ -100,6 +101,7 @@ GLAMOUR/
 | `glamour-admin` | Admin React | `github.com/jhstiven12/glamour-admin` |
 | `glamour-pos` | POS React | `github.com/jhstiven12/glamour-pos` |
 | `glamour-ops` | Scripts + docs | `github.com/jhstiven12/glamour-ops` |
+| `glamour-print-agent` | Agente de impresión | `github.com/jhstiven12/glamour-print-agent` |
 
 ## 📡 Servicios en Desarrollo Local
 
@@ -113,6 +115,7 @@ GLAMOUR/
 | Storefront | 3000 | `npx next dev` |
 | Admin | 3001 | `npx vite --port 3001` |
 | POS Frontend | 3002 | `npx vite --port 3002` |
+| Print Agent | 9123 | `go run ./cmd/agent -archivo /tmp/pa` (solo 127.0.0.1) |
 | Authentik | 9000 | `docker compose up` |
 
 ## 🔧 Comandos Frecuentes
