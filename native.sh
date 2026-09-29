@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
-# GLAMOUR — arranque completo sin Docker.
+# GLAMOUR — arranque completo sin Docker (desarrollo).
+#
+#   ./ops/native.sh start | stop | status | logs <servicio>
+#   ./ops/native.sh restart            # todo el stack
+#   ./ops/native.sh restart <servicio> # solo uno: api, pos, storefront, admin…
+#
+# Recarga automática: los frontends (Next/Vite) recargan solos; api y pos
+# recompilan y se reinician solos al guardar cambios en glamour-go (*.go,
+# go.mod, .env). Si no compila, sigue la versión anterior y el error queda en
+# `logs <servicio>`. GO_RECARGA=0 vuelve al `go run` sin vigilancia.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -184,6 +193,72 @@ esperar_http() {
   return 1
 }
 
+# ── Recarga en caliente del backend Go ──────────────────────────────────────
+# `go run` no vigila cambios: cada edición en glamour-go obligaba a reiniciar.
+# Ahora api y pos corren bajo vigilar_go: compila un binario, lo ejecuta y cada
+# ${GO_RECARGA_INTERVALO}s busca cambios en *.go, go.mod, go.sum y .env. Si hay
+# cambios, recompila y reemplaza el proceso; si la compilación falla, sigue
+# corriendo la versión anterior y el error queda en el log del servicio.
+# Sin dependencias (ni air ni entr): find + go build. GO_RECARGA=0 lo apaga.
+GO_RECARGA="${GO_RECARGA:-1}"
+GO_RECARGA_INTERVALO="${GO_RECARGA_INTERVALO:-1.5}"
+
+# Huella del código: rutas + fecha de modificación. A diferencia de
+# `find -newer`, detecta también archivos borrados o renombrados.
+huella_go() {
+  find "$GO_DIR" \( -path "$GO_DIR/vendor" -o -path "$GO_DIR/.git" \) -prune -o \
+      \( -name '*.go' -o -name go.mod -o -name go.sum -o -name .env \) -printf '%p %T@\n' 2>/dev/null |
+    sort | md5sum | cut -d' ' -f1
+}
+
+# vigilar_go <nombre> <paquete> [VAR=valor…]  — corre en primer plano: es el
+# proceso que launch() registra, así que stop_one lo detiene con su hijo.
+vigilar_go() {
+  local nombre=$1 paquete=$2; shift 2
+  local extra=("$@") bin="$PID_DIR/bin/$nombre" huella="" hijo=""
+  mkdir -p "$PID_DIR/bin"
+  compilar() { (cd "$GO_DIR" && go build -o "$bin.nuevo" "$paquete") && mv -f "$bin.nuevo" "$bin"; }
+  arrancar() {
+    native_env || { log "[$nombre] .env inválido; se mantiene el entorno anterior"; }
+    (cd "$GO_DIR" && exec env "${extra[@]}" "$bin") &
+    hijo=$!
+  }
+  detener_hijo() {
+    [[ -z "$hijo" ]] && return 0
+    kill "$hijo" 2>/dev/null
+    for _ in {1..40}; do kill -0 "$hijo" 2>/dev/null || break; sleep .25; done
+    kill -9 "$hijo" 2>/dev/null
+    wait "$hijo" 2>/dev/null
+    hijo=""
+  }
+  trap 'detener_hijo; exit 0' TERM INT
+  huella=$(huella_go)
+  log "[$nombre] compilando $paquete"
+  compilar || { fail "[$nombre] no compila; revisa este log"; exit 1; }
+  arrancar
+  while true; do
+    sleep "$GO_RECARGA_INTERVALO"
+    if ! kill -0 "$hijo" 2>/dev/null; then
+      # Se cayó solo (panic, puerto ocupado…): espera un cambio para reintentar.
+      wait "$hijo" 2>/dev/null
+      log "[$nombre] el proceso terminó; se reintenta al detectar un cambio"
+      until [[ "$(huella_go)" != "$huella" ]]; do sleep "$GO_RECARGA_INTERVALO"; done
+    fi
+    local actual
+    actual=$(huella_go)
+    [[ "$actual" == "$huella" ]] && kill -0 "$hijo" 2>/dev/null && continue
+    huella=$actual
+    log "[$nombre] cambio detectado: recompilando"
+    if compilar; then
+      detener_hijo
+      arrancar
+      log "[$nombre] recargado"
+    else
+      fail "[$nombre] la compilación falló: sigue corriendo la versión anterior"
+    fi
+  done
+}
+
 sincronizar_catalogo() {
   [[ -z "${MEILI_HOST:-}" ]] && return 0
   log "sincronizando catálogo de búsqueda desde MongoDB"
@@ -201,24 +276,60 @@ start_all() {
   prepare_infra || return 1
   sincronizar_catalogo || return 1
 
-  local api_env=(env PORT=6010 MERCADOPAGO_ACCESS_TOKEN=TEST-mock-mercadopago MERCADOPAGO_SANDBOX=true MERCADOPAGO_API_BASE_URL=http://127.0.0.1:3102 MERCADOPAGO_WEBHOOK_URL=http://127.0.0.1:6010/api/v1/payments/mercadopago MERCADOPAGO_WEBHOOK_SECRET=mock-mercadopago-webhook-local)
-  launch wompi-mock "$GO_DIR" go run ./cmd/wompi-mock || return 1
-  esperar_http wompi-mock http://127.0.0.1:3101/health || return 1
-  launch mercadopago-mock "$GO_DIR" "${api_env[@]}" go run ./cmd/mercadopago-mock || return 1
-  esperar_http mercadopago-mock http://127.0.0.1:3102/health || return 1
-  launch api "$GO_DIR" "${api_env[@]}" go run ./cmd/api || return 1
-  esperar_http api http://127.0.0.1:6010/health || return 1
-  launch pos "$GO_DIR" env PORT=6001 POS_PORT=6001 go run ./cmd/pos || return 1
-  esperar_http pos http://127.0.0.1:6001/health || return 1
-
-  launch storefront "$PROJECT_DIR/storefront-next" env API_URL=http://127.0.0.1:6010/api/v1 NEXT_PUBLIC_API_URL=http://localhost:6010/api/v1 IMAGE_HOST=http://127.0.0.1:6010 NEXT_PUBLIC_IMAGE_HOST=http://localhost:6010 npm run dev -- --hostname 0.0.0.0 --port 3000 || return 1
-  esperar_http storefront http://127.0.0.1:3000 || return 1
-  launch admin "$PROJECT_DIR/admin-panel" env GLAMOUR_NATIVE=1 npm run dev -- --host 0.0.0.0 --port 3001 --strictPort || return 1
-  esperar_http admin http://127.0.0.1:3001 || return 1
-  launch pos-frontend "$PROJECT_DIR/pos-frontend" env GLAMOUR_NATIVE=1 npm run dev -- --host 0.0.0.0 --port 3002 --strictPort || return 1
-  esperar_http pos-frontend http://127.0.0.1:3002 || return 1
+  local servicio
+  for servicio in "${SERVICIOS[@]}"; do lanzar_servicio "$servicio" || return 1; done
 
   log "stack nativo listo: tienda :3000, admin :3001, POS :3002, API :6010, mock MP :3102"
+  [[ "$GO_RECARGA" == "1" ]] && log "api y pos se recargan solos al guardar cambios en glamour-go (GO_RECARGA=0 lo apaga)"
+  return 0
+}
+
+# Orden de arranque (la API necesita los mocks; los frontends, la API).
+SERVICIOS=(wompi-mock mercadopago-mock api pos storefront admin pos-frontend)
+
+API_ENV=(PORT=6010 MERCADOPAGO_ACCESS_TOKEN=TEST-mock-mercadopago MERCADOPAGO_SANDBOX=true MERCADOPAGO_API_BASE_URL=http://127.0.0.1:3102 MERCADOPAGO_WEBHOOK_URL=http://127.0.0.1:6010/api/v1/payments/mercadopago MERCADOPAGO_WEBHOOK_SECRET=mock-mercadopago-webhook-local)
+POS_ENV=(PORT=6001 POS_PORT=6001)
+
+# lanzar_servicio <nombre>: arranca uno y espera a que responda.
+lanzar_servicio() {
+  case "$1" in
+    wompi-mock)
+      # Sin WOMPI_MOCK_WEBHOOK_URL el mock aprueba el pago pero nunca avisa a
+      # la API, y el pedido se queda «en verificación» (en Docker ya se pasaba).
+      launch wompi-mock "$GO_DIR" env WOMPI_MOCK_WEBHOOK_URL=http://127.0.0.1:6010/api/v1/payments/webhook go run ./cmd/wompi-mock || return 1
+      esperar_http wompi-mock http://127.0.0.1:3101/health ;;
+    mercadopago-mock)
+      launch mercadopago-mock "$GO_DIR" env "${API_ENV[@]}" go run ./cmd/mercadopago-mock || return 1
+      esperar_http mercadopago-mock http://127.0.0.1:3102/health ;;
+    api|pos)
+      local paquete=./cmd/$1 puerto=6010 vars=("${API_ENV[@]}")
+      [[ "$1" == "pos" ]] && { puerto=6001; vars=("${POS_ENV[@]}"); }
+      if [[ "$GO_RECARGA" == "1" ]]; then
+        launch "$1" "$GO_DIR" bash "$SCRIPT_DIR/native.sh" __vigilar-go "$1" "$paquete" "${vars[@]}" || return 1
+      else
+        launch "$1" "$GO_DIR" env "${vars[@]}" go run "$paquete" || return 1
+      fi
+      esperar_http "$1" "http://127.0.0.1:$puerto/health" ;;
+    storefront)
+      launch storefront "$PROJECT_DIR/storefront-next" env API_URL=http://127.0.0.1:6010/api/v1 NEXT_PUBLIC_API_URL=http://localhost:6010/api/v1 IMAGE_HOST=http://127.0.0.1:6010 NEXT_PUBLIC_IMAGE_HOST=http://localhost:6010 npm run dev -- --hostname 0.0.0.0 --port 3000 || return 1
+      esperar_http storefront http://127.0.0.1:3000 ;;
+    admin)
+      launch admin "$PROJECT_DIR/admin-panel" env GLAMOUR_NATIVE=1 npm run dev -- --host 0.0.0.0 --port 3001 --strictPort || return 1
+      esperar_http admin http://127.0.0.1:3001 ;;
+    pos-frontend)
+      launch pos-frontend "$PROJECT_DIR/pos-frontend" env GLAMOUR_NATIVE=1 npm run dev -- --host 0.0.0.0 --port 3002 --strictPort || return 1
+      esperar_http pos-frontend http://127.0.0.1:3002 ;;
+    *) fail "Servicio desconocido: $1 (válidos: ${SERVICIOS[*]})"; return 2 ;;
+  esac
+}
+
+# restart <servicio>: reinicia solo ese, sin tocar el resto del stack.
+restart_one() {
+  local nombre=$1
+  require_cmd go && require_cmd npm || return 1
+  native_env || return 1
+  stop_one "$nombre"
+  lanzar_servicio "$nombre"
 }
 
 stop_all() {
@@ -244,13 +355,16 @@ main() {
 case "${1:-start}" in
   start) start_all ;;
   stop) stop_all ;;
-  restart) stop_all; start_all ;;
+  restart)
+    if [[ -n "${2:-}" ]]; then restart_one "$2"; else stop_all; start_all; fi ;;
+  __vigilar-go)
+    shift; native_env || exit 1; vigilar_go "$@" ;;
   stop-infra) stop_infra ;;
   status) status_all ;;
   creds|credentials|users) exec "$SCRIPT_DIR/start.sh" creds ;;
   logs)
     name=${2:-api}; tail -f "$(log_file "$name")" ;;
-  *) echo "Uso: $0 {start|stop|restart|stop-infra|status|creds|logs [servicio]}" >&2; exit 2 ;;
+  *) echo "Uso: $0 {start|stop|restart [servicio]|stop-infra|status|creds|logs [servicio]}" >&2; exit 2 ;;
 esac
 
 }
