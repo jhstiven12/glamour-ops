@@ -200,3 +200,7 @@ MongoDB nativo → Redis → Meilisearch → mock Mercado Pago → API + POS →
 **[⚙️ API](https://github.com/jhstiven12/glamour-api) · [🏠 Storefront](https://github.com/jhstiven12/glamour-storefront) · [📊 Admin](https://github.com/jhstiven12/glamour-admin) · [🖥️ POS](https://github.com/jhstiven12/glamour-pos)**
 
 </div>
+
+## Producción
+
+Instalación en el servidor (Oracle Cloud, arm64) con `produccion/instalar.sh`; la guía completa está en [`produccion/DESPLIEGUE_PRODUCCION.md`](produccion/DESPLIEGUE_PRODUCCION.md).

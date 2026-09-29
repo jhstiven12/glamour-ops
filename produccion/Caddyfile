@@ -1,0 +1,64 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  GLAMOUR — Caddy: única puerta pública (80/443) con HTTPS automático.
+#
+#  DOMINIO_BASE sin dominio propio = <ip-con-guiones>.sslip.io, que resuelve a
+#  la IP del servidor; Let's Encrypt emite certificados para esos nombres.
+#  Con dominio propio basta cambiar DOMINIO_BASE (y recompilar los frontends,
+#  ver DESPLIEGUE_PRODUCCION.md).
+# ═══════════════════════════════════════════════════════════════════════════
+{
+	email {$CORREO_LETSENCRYPT}
+	# Sin panel de administración: nada que exponer.
+	admin off
+	servers {
+		# Los contenedores (nginx de admin/POS) llegan por la red de Docker.
+		trusted_proxies static private_ranges
+	}
+}
+
+(comun) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		-X-Powered-By
+	}
+	log {
+		output stderr
+		level ERROR
+	}
+}
+
+tienda.{$DOMINIO_BASE} {
+	import comun
+	reverse_proxy storefront:3000
+}
+
+admin.{$DOMINIO_BASE} {
+	import comun
+	reverse_proxy admin-panel:3001
+}
+
+pos.{$DOMINIO_BASE} {
+	import comun
+	reverse_proxy pos-frontend:3002
+}
+
+# API pública (tienda y admin) e imágenes subidas: todo por Kong.
+api.{$DOMINIO_BASE} {
+	import comun
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy glamour-kong:8000
+}
+
+auth.{$DOMINIO_BASE} {
+	import comun
+	reverse_proxy glamour-authentik-server:9000
+}
+
+# El nombre base lleva a la tienda.
+{$DOMINIO_BASE} {
+	redir https://tienda.{$DOMINIO_BASE}{uri} permanent
+}

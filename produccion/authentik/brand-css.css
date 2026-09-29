@@ -1,0 +1,511 @@
+/* ─────────────────────────────────────────────────────────────────────────
+ * GLAMOUR · Authentik flow theme — "Dark premium refinado"
+ * Inyectado vía Brand.branding_custom_css. Re-tematiza las pantallas de
+ * login y enrollment (PatternFly) para que se vean nativas de la marca,
+ * con un acabado sobrio y premium (sin neón).
+ * ───────────────────────────────────────────────────────────────────── */
+
+/* Fuentes — match con la storefront (Poppins + Inter) */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap');
+
+:root {
+  --glamour-pink: #e60f76;
+  --glamour-pink-dark: #c20d63;
+  --glamour-pink-soft: #fdf2f8;
+  --glamour-ink: #111118;
+  --glamour-ink-2: #3a3a44;
+  --glamour-gray: #6b7280;
+  --glamour-gray-soft: #f4f4f6;
+  --glamour-border: #e6e7eb;
+  --glamour-error: #dc2626;
+  --glamour-success: #16a34a;
+
+  /* Escena oscura de fondo */
+  --bg-0: #0b0b0f;
+  --bg-1: #14101a;
+  --bg-2: #0b0b0f;
+
+  --pf-global--FontFamily--sans-serif: 'Inter', system-ui, -apple-system, sans-serif;
+  --pf-global--FontFamily--heading--sans-serif: 'Poppins', 'Inter', sans-serif;
+  --pf-global--primary-color--100: var(--glamour-pink);
+  --pf-global--primary-color--200: var(--glamour-pink-dark);
+  --pf-global--link--Color: var(--glamour-pink);
+  --pf-global--link--Color--hover: var(--glamour-pink-dark);
+  --pf-global--BorderRadius--sm: 10px;
+}
+
+/* ── Fondo: escena oscura sobria con ambient glow MUY sutil + vignette ──── */
+html, body, .pf-c-background-image, .ak-static-page {
+  font-family: 'Inter', system-ui, sans-serif;
+  background:
+    radial-gradient(120% 120% at 50% 45%, transparent 50%, rgba(0, 0, 0, 0.5) 100%),
+    radial-gradient(1100px 650px at 50% -12%, rgba(230, 15, 118, 0.12) 0%, transparent 55%),
+    radial-gradient(800px 560px at 88% 112%, rgba(230, 15, 118, 0.07) 0%, transparent 60%),
+    radial-gradient(700px 520px at 10% 8%, rgba(124, 58, 173, 0.08) 0%, transparent 60%),
+    linear-gradient(160deg, var(--bg-1) 0%, var(--bg-0) 48%, var(--bg-2) 100%) !important;
+  color: #fff;
+}
+.pf-c-background-image::before,
+.pf-c-background-image::after {
+  display: none !important;
+}
+/* Aurora suave con deriva muy lenta — profundidad sin distraer */
+ak-flow-executor::before {
+  content: '';
+  position: fixed;
+  top: -10%;
+  left: 50%;
+  width: 760px;
+  height: 760px;
+  margin-left: -380px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(230, 15, 118, 0.16) 0%, rgba(230, 15, 118, 0.05) 35%, transparent 68%);
+  filter: blur(30px);
+  pointer-events: none;
+  z-index: 0;
+  animation: glamour-aurora 22s ease-in-out infinite alternate;
+}
+@keyframes glamour-aurora {
+  0%   { transform: translate(-40px, 0) scale(1); opacity: 0.9; }
+  100% { transform: translate(50px, 40px) scale(1.12); opacity: 1; }
+}
+/* Grano fino para acabado premium (SVG fractal noise, muy tenue) */
+ak-flow-executor::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  opacity: 0.05;
+}
+@media (prefers-reduced-motion: reduce) {
+  ak-flow-executor::before { animation: none !important; }
+}
+
+/* ── Logo: refinado, sin neón. Sombra discreta para asentarlo. ─────────── */
+.pf-c-brand,
+.pf-c-login__main-header img,
+img.pf-c-brand {
+  max-height: 54px !important;
+  width: auto !important;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.18));
+  margin: 0 auto 6px;
+  animation: glamour-logo-in 600ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes glamour-logo-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Layout principal del card de login ────────────────────────────────── */
+.pf-c-login,
+.pf-c-login__container {
+  background: transparent !important;
+  position: relative;
+  z-index: 1;
+}
+/* Evita que la tarjeta se estire a la altura del viewport: que envuelva su
+ * contenido y quede centrada verticalmente (Authentik le aplica flex:1 1 auto). */
+.pf-c-login { align-items: center !important; }
+.ak-login-container {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  align-self: center !important;
+  margin: auto 0 !important;
+}
+.pf-c-login__main {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  align-self: center !important;
+}
+.pf-c-login__main {
+  position: relative;
+  background: #ffffff !important;
+  border-radius: 18px !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.7) inset,
+    0 30px 70px -16px rgba(0, 0, 0, 0.6),
+    0 10px 28px -10px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(230, 15, 118, 0.06),
+    0 0 60px -10px rgba(230, 15, 118, 0.18) !important;
+  padding: 0 !important;
+  max-width: 420px;
+  margin: 0 auto;
+  overflow: hidden;
+  animation: glamour-card-in 560ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* Acento de gradiente superior — hairline de marca */
+.pf-c-login__main::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent 0%, var(--glamour-pink) 25%, var(--glamour-pink-dark) 75%, transparent 100%);
+  z-index: 3;
+}
+@keyframes glamour-card-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.pf-c-login__main-header {
+  position: relative;
+  padding: 38px 40px 10px !important;
+  border-bottom: none !important;
+  text-align: center;
+}
+/* Halo suave detrás del logo — integra el glow horneado del PNG */
+.pf-c-login__main-header::before {
+  content: '';
+  position: absolute;
+  top: 30px;
+  left: 50%;
+  width: 200px;
+  height: 92px;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse at center, rgba(230, 15, 118, 0.12) 0%, transparent 68%);
+  filter: blur(6px);
+  pointer-events: none;
+  z-index: 0;
+}
+.pf-c-login__main-body {
+  padding: 6px 40px 30px !important;
+}
+.pf-c-login__main-footer {
+  padding: 0 40px 34px !important;
+  border-top: none !important;
+  background: transparent !important;
+}
+
+/* ── Títulos del flow ──────────────────────────────────────────────────── */
+.pf-c-login__main-header-desc,
+.pf-c-title,
+h1.pf-c-title,
+h2.pf-c-title,
+.pf-c-login__main-header h1 {
+  font-family: 'Poppins', sans-serif !important;
+  color: var(--glamour-ink) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  line-height: 1.22 !important;
+}
+h1.pf-c-title { font-size: 23px !important; margin-bottom: 4px !important; }
+h2.pf-c-title { font-size: 17px !important; }
+.pf-c-login__main-header p,
+.pf-c-form__helper-text {
+  color: var(--glamour-gray) !important;
+  font-family: 'Inter', sans-serif !important;
+  font-size: 13px !important;
+  line-height: 1.55 !important;
+}
+
+/* ── Inputs ────────────────────────────────────────────────────────────── */
+.pf-c-form__label,
+.pf-c-form__label-text {
+  color: var(--glamour-ink-2) !important;
+  font-family: 'Inter', sans-serif !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 7px !important;
+}
+.pf-c-form-control,
+input[type="text"], input[type="email"], input[type="password"], input[type="tel"] {
+  font-family: 'Inter', sans-serif !important;
+  font-size: 14px !important;
+  height: 46px !important;
+  padding: 0 14px !important;
+  border-radius: 10px !important;
+  border: 1.5px solid var(--glamour-border) !important;
+  background: #fbfbfc !important;
+  color: var(--glamour-ink) !important;
+  box-shadow: 0 1px 2px rgba(17, 17, 24, 0.03) !important;
+  transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease !important;
+}
+.pf-c-form-control:hover,
+input[type="text"]:hover, input[type="email"]:hover,
+input[type="password"]:hover, input[type="tel"]:hover {
+  border-color: #d3d5db !important;
+  background: #fff !important;
+}
+.pf-c-form-control:focus,
+input:focus {
+  outline: none !important;
+  background: #fff !important;
+  border-color: var(--glamour-pink) !important;
+  box-shadow: 0 0 0 4px rgba(230, 15, 118, 0.12) !important;
+}
+.pf-c-form-control::placeholder { color: #9ca3af !important; }
+.pf-c-form-control[aria-invalid=true] {
+  border-color: var(--glamour-error) !important;
+  box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.10) !important;
+  animation: glamour-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes glamour-shake {
+  10%, 90% { transform: translateX(-1px); }
+  20%, 80% { transform: translateX(2px); }
+  30%, 50%, 70% { transform: translateX(-3px); }
+  40%, 60% { transform: translateX(3px); }
+}
+
+/* ── Botón primario (Iniciar sesión / Continuar) ───────────────────────── */
+.pf-c-button.pf-m-primary,
+button[type="submit"].pf-c-button {
+  font-family: 'Inter', sans-serif !important;
+  font-weight: 600 !important;
+  font-size: 14.5px !important;
+  letter-spacing: 0.01em !important;
+  height: 48px !important;
+  padding: 0 24px !important;
+  border-radius: 10px !important;
+  border: none !important;
+  background: linear-gradient(180deg, var(--glamour-pink) 0%, var(--glamour-pink-dark) 100%) !important;
+  color: #fff !important;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.18) inset,
+    0 6px 16px -4px rgba(230, 15, 118, 0.45) !important;
+  cursor: pointer !important;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 160ms ease,
+              filter 160ms ease !important;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+/* Destello (sheen) que recorre el botón al pasar el cursor */
+.pf-c-button.pf-m-primary::after,
+button[type="submit"].pf-c-button::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(100deg, transparent 0%, rgba(255, 255, 255, 0.38) 50%, transparent 100%);
+  transform: skewX(-18deg);
+  z-index: -1;
+  transition: left 750ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.pf-c-button.pf-m-primary:hover:not(:disabled)::after,
+button[type="submit"].pf-c-button:hover:not(:disabled)::after {
+  left: 150%;
+}
+.pf-c-button.pf-m-primary:hover:not(:disabled),
+button[type="submit"].pf-c-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.22) inset,
+    0 10px 22px -6px rgba(230, 15, 118, 0.55) !important;
+  filter: brightness(1.04);
+}
+.pf-c-button.pf-m-primary:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.98);
+}
+.pf-c-button.pf-m-primary:disabled,
+.pf-c-button:disabled {
+  opacity: 0.5 !important;
+  cursor: not-allowed !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+/* ── Botón secundario ("Sign up" / Crear cuenta) — ghost legible ───────── */
+.pf-c-button.pf-m-secondary,
+.pf-c-button.pf-m-tertiary,
+.pf-c-button.pf-m-link.pf-m-block {
+  font-family: 'Inter', sans-serif !important;
+  font-weight: 600 !important;
+  font-size: 14px !important;
+  height: 46px !important;
+  border-radius: 10px !important;
+  background: #fff !important;
+  color: var(--glamour-pink) !important;
+  border: 1.5px solid var(--glamour-border) !important;
+  box-shadow: none !important;
+  transition: border-color 160ms ease, background 160ms ease, color 160ms ease !important;
+}
+.pf-c-button.pf-m-secondary:hover:not(:disabled),
+.pf-c-button.pf-m-tertiary:hover:not(:disabled),
+.pf-c-button.pf-m-link.pf-m-block:hover:not(:disabled) {
+  background: var(--glamour-pink-soft) !important;
+  border-color: rgba(230, 15, 118, 0.45) !important;
+  color: var(--glamour-pink-dark) !important;
+  text-decoration: none !important;
+}
+
+/* Botón link inline (no-block) */
+.pf-c-button.pf-m-link:not(.pf-m-block) {
+  color: var(--glamour-pink) !important;
+  font-weight: 600 !important;
+  font-family: 'Inter', sans-serif !important;
+  background: transparent !important;
+  border: none !important;
+  transition: color 160ms ease !important;
+}
+.pf-c-button.pf-m-link:not(.pf-m-block):hover {
+  color: var(--glamour-pink-dark) !important;
+  text-decoration: none !important;
+}
+
+/* ── Links del flow ────────────────────────────────────────────────────── */
+a, .pf-c-login__main-footer-band a {
+  color: var(--glamour-pink) !important;
+  text-decoration: none !important;
+  font-weight: 600 !important;
+  transition: color 160ms ease, opacity 160ms ease !important;
+}
+a:hover { color: var(--glamour-pink-dark) !important; opacity: 0.9; }
+
+/* ── Mensajes (error/success/info) ─────────────────────────────────────── */
+.pf-c-alert,
+.pf-c-form__helper-text.pf-m-error {
+  border-radius: 10px !important;
+  font-family: 'Inter', sans-serif !important;
+  font-size: 12.5px !important;
+  padding: 11px 14px !important;
+  border: 1px solid transparent !important;
+  margin-bottom: 14px !important;
+}
+.pf-c-alert.pf-m-danger,
+.pf-c-form__helper-text.pf-m-error {
+  background: #fef2f2 !important;
+  border-color: #fecaca !important;
+  color: #991b1b !important;
+}
+.pf-c-alert.pf-m-success {
+  background: #f0fdf4 !important;
+  border-color: #bbf7d0 !important;
+  color: #166534 !important;
+}
+.pf-c-alert.pf-m-info,
+.pf-c-alert.pf-m-warning {
+  background: var(--glamour-pink-soft) !important;
+  border-color: rgba(230, 15, 118, 0.22) !important;
+  color: var(--glamour-pink-dark) !important;
+}
+
+/* ── Estados de carga ──────────────────────────────────────────────────── */
+.pf-c-spinner,
+ak-loading > div,
+.pf-c-spinner__path {
+  stroke: var(--glamour-pink) !important;
+  color: var(--glamour-pink) !important;
+}
+
+/* ── Checkboxes / radios ───────────────────────────────────────────────── */
+.pf-c-check__input:checked,
+input[type="checkbox"]:checked,
+input[type="radio"]:checked {
+  accent-color: var(--glamour-pink) !important;
+}
+.pf-c-check__label {
+  font-family: 'Inter', sans-serif !important;
+  font-size: 13px !important;
+  color: var(--glamour-ink) !important;
+}
+
+/* ── Footer interno del card: "¿No tienes cuenta? Regístrate" ──────────── */
+/* OJO: en Authentik 2025.x este band va DENTRO de la tarjeta blanca, así que
+ * el texto debe ser oscuro (no blanco) para ser legible. */
+.pf-c-login__main-footer-band {
+  background: transparent !important;
+  text-align: center !important;
+}
+.pf-c-login__main-footer-band:has(.pf-c-login__main-footer-band-item) {
+  margin-top: 20px !important;
+  padding-top: 18px !important;
+  border-top: 1px solid var(--glamour-gray-soft) !important;
+}
+.pf-c-login__main-footer-band-item {
+  font-family: 'Inter', sans-serif !important;
+  font-size: 13.5px !important;
+  font-weight: 400 !important;
+  color: var(--glamour-gray) !important;
+  margin: 0 !important;
+}
+.pf-c-login__main-footer-band-item a,
+a#enroll,
+a#recovery {
+  color: var(--glamour-pink) !important;
+  font-weight: 600 !important;
+  margin-left: 5px !important;
+  transition: color 160ms ease !important;
+}
+.pf-c-login__main-footer-band-item a:hover,
+a#enroll:hover,
+a#recovery:hover {
+  color: var(--glamour-pink-dark) !important;
+  text-decoration: underline !important;
+}
+/* El locale `es` de Authentik no traduce "Need an account? Sign up.", así que
+ * forzamos el copy español por CSS, scopeado SOLO al item del enlace de
+ * registro (a#enroll) para no afectar otros flows (recovery, etc.). */
+.pf-c-login__main-footer-band-item:has(a#enroll) {
+  font-size: 0 !important;
+}
+.pf-c-login__main-footer-band-item:has(a#enroll)::before {
+  content: "¿No tienes cuenta? ";
+  font-size: 13.5px !important;
+  font-weight: 400 !important;
+  color: var(--glamour-gray) !important;
+}
+.pf-c-login__main-footer-band-item:has(a#enroll) a#enroll {
+  font-size: 0 !important;
+  margin-left: 0 !important;
+}
+.pf-c-login__main-footer-band-item:has(a#enroll) a#enroll::after {
+  content: "Regístrate";
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+}
+
+/* ── Footer exterior "Powered by authentik" — oculto (branding GLAMOUR) ── */
+.pf-c-login__footer,
+ak-brand-links,
+a[href*="goauthentik.io"],
+a[href*="authentik.io"] {
+  display: none !important;
+}
+
+/* ── Avatar (pending user durante enrollment) ──────────────────────────── */
+.pf-c-avatar,
+img.pf-c-avatar {
+  border: 2px solid #fff !important;
+  box-shadow: 0 0 0 2px var(--glamour-pink), 0 6px 16px rgba(0, 0, 0, 0.18) !important;
+}
+
+/* ── Source buttons (login con Google/etc, si existieran) ──────────────── */
+.pf-c-login__main-footer-links-item-link {
+  border-radius: 10px !important;
+  border: 1.5px solid var(--glamour-border) !important;
+  background: #fff !important;
+  transition: border-color 160ms ease, transform 120ms ease, box-shadow 160ms ease !important;
+}
+.pf-c-login__main-footer-links-item-link:hover {
+  border-color: rgba(230, 15, 118, 0.45) !important;
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.12) !important;
+  transform: translateY(-1px);
+}
+
+/* ── Mobile responsive ─────────────────────────────────────────────────── */
+@media (max-width: 480px) {
+  .pf-c-login__main { margin: 16px; max-width: calc(100vw - 32px); border-radius: 14px !important; }
+  .pf-c-login__main-header { padding: 30px 24px 8px !important; }
+  .pf-c-login__main-body { padding: 4px 24px 24px !important; }
+  .pf-c-login__main-footer { padding: 0 24px 28px !important; }
+  h1.pf-c-title { font-size: 21px !important; }
+}
+
+/* ── Selección de texto en marca ───────────────────────────────────────── */
+::selection {
+  background: rgba(230, 15, 118, 0.22);
+  color: var(--glamour-ink);
+}
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(230, 15, 118, 0.55); border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }

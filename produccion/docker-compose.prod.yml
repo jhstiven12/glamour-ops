@@ -1,0 +1,393 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  GLAMOUR — PRODUCCIÓN (Oracle Ampere A1: arm64, 1 OCPU, 6 GB)
+#
+#  Lo levanta ops/produccion/instalar.sh. A mano, siempre desde esta carpeta:
+#    docker compose --env-file .env -f docker-compose.prod.yml up -d
+#
+#  Diferencias con ops/docker-compose.yml (desarrollo):
+#    - Caddy es la ÚNICA puerta pública (80/443, HTTPS automático). Ningún otro
+#      servicio publica puertos al host.
+#    - Kong y Authentik viven en este mismo compose (en dev van aparte).
+#    - Sin Mailpit, sin mocks de Wompi/MercadoPago, sin Asynqmon, sin
+#      OpenSearch/Vector: PAGOS_ONLINE=false, CORREO=false y OTEL apagado.
+#    - Cada servicio con límite de memoria (ver DESPLIEGUE_PRODUCCION.md).
+#    - MongoDB sigue nativo (systemd) en el host, ahora con autenticación.
+#
+#  Los repos se clonan como hermanos de ops/ (…/glamour-go, …/storefront-next,
+#  …/admin-panel, …/pos-frontend): las rutas de build son relativas a eso.
+# ═══════════════════════════════════════════════════════════════════════════
+
+name: glamour
+
+x-comun: &comun
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-backend-env: &backend-env
+  ENV: production
+  REQUIRE_GATEWAY: "true"
+  PAGOS_ONLINE: "false"
+  CORREO: "false"
+  MONGODB_URI: mongodb://glamour:${MONGO_APP_PASSWORD}@host.docker.internal:27017/glamour?directConnection=true&authSource=glamour
+  MONGODB_NAME: glamour
+  REDIS_URL: redis://glamour-redis:6379
+  MEILI_HOST: http://meilisearch:7700
+  MEILI_API_KEY: ${MEILI_MASTER_KEY}
+  # Todo lo que habla con Authentik va por su URL pública: el `iss` de los
+  # tokens sale de la URL de la petición y tiene que ser el mismo que ven el
+  # navegador, Kong y el backend. Dentro de la red, auth.<dominio> es un alias
+  # de Caddy (ver servicio caddy): no sale a internet.
+  OIDC_ISSUER: https://auth.${DOMINIO_BASE}/
+  OIDC_JWKS_URL: http://glamour-authentik-server:9000/application/o/glamour-api/jwks/
+  S2S_TOKEN_URL: https://auth.${DOMINIO_BASE}/application/o/token/
+  AUTHENTIK_URL: https://auth.${DOMINIO_BASE}
+  ALLOWED_ORIGINS: https://tienda.${DOMINIO_BASE},https://admin.${DOMINIO_BASE},https://pos.${DOMINIO_BASE}
+  FRONTEND_URL: https://tienda.${DOMINIO_BASE}
+  UPLOAD_PATH: /app/uploads
+  # Telemetría apagada: sin endpoint, observability no crea exportadores.
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ""
+  OTEL_DEPLOYMENT_ENVIRONMENT: production
+  WOMPI_BASE_URL: ""
+  WOMPI_CHECKOUT_URL: ""
+  MERCADOPAGO_ACCESS_TOKEN: ""
+  SMTP_HOST: ""
+  # 1 OCPU: un solo hilo de scheduler y techo de heap por debajo del límite
+  # del contenedor, para que el GC trabaje antes de que llegue el OOM killer.
+  GOMAXPROCS: "1"
+  GOMEMLIMIT: 200MiB
+  ASYNQ_CONCURRENCY: "2"
+
+services:
+  # ── Entrada pública ───────────────────────────────────────────────────────
+  caddy:
+    <<: *comun
+    image: caddy:2-alpine
+    container_name: glamour-caddy
+    mem_limit: 128m
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMINIO_BASE: ${DOMINIO_BASE}
+      CORREO_LETSENCRYPT: ${CORREO_LETSENCRYPT}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      default:
+        # Los backends llaman a https://auth.<dominio> (y la tienda en SSR a
+        # https://api.<dominio>): dentro de Docker esos nombres resuelven a
+        # Caddy, con su certificado válido y sin salir a internet.
+        aliases:
+          - auth.${DOMINIO_BASE}
+          - api.${DOMINIO_BASE}
+          - tienda.${DOMINIO_BASE}
+          - admin.${DOMINIO_BASE}
+          - pos.${DOMINIO_BASE}
+
+  # ── Infraestructura ───────────────────────────────────────────────────────
+  redis:
+    <<: *comun
+    image: redis:7-alpine
+    container_name: glamour-redis
+    mem_limit: 200m
+    # noeviction: Asynq guarda colas aquí; desalojar claves perdería tareas.
+    command: >
+      redis-server --maxmemory 160mb --maxmemory-policy noeviction
+      --save 300 10 --appendonly no --loglevel warning
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  meilisearch:
+    <<: *comun
+    image: getmeili/meilisearch:v1.15
+    container_name: glamour-meili
+    mem_limit: 400m
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_MAX_INDEXING_MEMORY: 256Mb
+      MEILI_MAX_INDEXING_THREADS: "1"
+    volumes:
+      - meili_data:/meili_data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7700/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # ── Identidad (Authentik) ─────────────────────────────────────────────────
+  authentik-postgres:
+    <<: *comun
+    image: postgres:16-alpine
+    container_name: glamour-authentik-postgres
+    mem_limit: 256m
+    command: >
+      postgres -c shared_buffers=64MB -c max_connections=40
+      -c effective_cache_size=192MB -c work_mem=2MB -c maintenance_work_mem=32MB
+    environment:
+      POSTGRES_USER: authentik
+      POSTGRES_DB: authentik
+      POSTGRES_PASSWORD: ${AUTHENTIK_PG_PASSWORD}
+    volumes:
+      - authentik_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  authentik-server:
+    <<: *comun
+    image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2025.10}
+    container_name: glamour-authentik-server
+    mem_limit: 700m
+    command: server
+    environment: &authentik-env
+      AUTHENTIK_POSTGRESQL__HOST: authentik-postgres
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_PG_PASSWORD}
+      # Si la versión aún usa Redis, comparte el del stack en una base aparte.
+      AUTHENTIK_REDIS__HOST: glamour-redis
+      AUTHENTIK_REDIS__DB: "5"
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+      # Primer arranque sin asistente web: crea akadmin y un token de API.
+      AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD}
+      AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN}
+      # Distinto del correo del admin: el login de Authentik es por correo.
+      AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@${DOMINIO_BASE}
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+      AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+      AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+      AUTHENTIK_LOG_LEVEL: warning
+      # 1 OCPU: un solo proceso web y un worker con poca concurrencia.
+      AUTHENTIK_WEB__WORKERS: "1"
+      AUTHENTIK_WEB__THREADS: "2"
+      AUTHENTIK_WORKER__PROCESSES: "1"
+      AUTHENTIK_WORKER__THREADS: "2"
+    volumes:
+      - ./authentik/media:/media
+      - ./authentik/custom-templates:/templates:ro
+    depends_on:
+      authentik-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  authentik-worker:
+    <<: *comun
+    image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2025.10}
+    container_name: glamour-authentik-worker
+    mem_limit: 450m
+    command: worker
+    environment: *authentik-env
+    volumes:
+      - ./authentik/media:/media
+      - ./authentik/custom-templates:/templates:ro
+    depends_on:
+      authentik-postgres:
+        condition: service_healthy
+
+  # ── Gateway ───────────────────────────────────────────────────────────────
+  kong:
+    <<: *comun
+    image: kong:3.9
+    container_name: glamour-kong
+    mem_limit: 300m
+    user: root
+    # generado/gateway/kong.yml lo produce generar_kong.py desde
+    # ops/gateway/kong.yml; render.sh le pone el secreto al arrancar.
+    entrypoint: ["/bin/sh", "-c", "/kong/render.sh && exec /docker-entrypoint.sh kong docker-start"]
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
+      GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET}
+      KONG_UNTRUSTED_LUA: sandbox
+      KONG_UNTRUSTED_LUA_SANDBOX_REQUIRES: "cjson.safe,ngx.base64"
+      KONG_PROXY_LISTEN: "0.0.0.0:8000"
+      KONG_ADMIN_LISTEN: "127.0.0.1:8001"
+      KONG_STATUS_LISTEN: "127.0.0.1:8100"
+      KONG_PROXY_ACCESS_LOG: "off"
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: warn
+      # Caddy (y los nginx de admin/POS) están en la red de Docker: se confía
+      # en sus X-Forwarded-* para ver la IP real (rate limiting) y el https
+      # original (URLs de imágenes que arma el backend).
+      KONG_TRUSTED_IPS: "172.16.0.0/12,10.0.0.0/8"
+      KONG_REAL_IP_HEADER: X-Forwarded-For
+      KONG_REAL_IP_RECURSIVE: "on"
+      KONG_NGINX_WORKER_PROCESSES: "1"
+      KONG_MEM_CACHE_SIZE: 64m
+      KONG_HEADERS: "off"
+      KONG_TRACING_INSTRUMENTATIONS: "off"
+    volumes:
+      - ./generado/gateway/kong.yml:/kong/declarative/kong.yml:ro
+      - ./generado/gateway/render.sh:/kong/render.sh:ro
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # ── Backends Go ───────────────────────────────────────────────────────────
+  glamour-api:
+    <<: *comun
+    build:
+      context: ../../glamour-go
+      dockerfile: Dockerfile
+    image: glamour-api:prod
+    container_name: glamour-api
+    mem_limit: 256m
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - ../../glamour-go/.env
+    environment:
+      <<: *backend-env
+      PORT: "6010"
+      OTEL_SERVICE_NAME: glamour-api
+      MAIN_API_URL: https://api.${DOMINIO_BASE}/api/v1
+    volumes:
+      - ../../uploads:/app/uploads
+    depends_on:
+      redis:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6010/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  glamour-pos:
+    <<: *comun
+    image: glamour-api:prod
+    # Misma imagen que glamour-api (la construye ese servicio): nunca se descarga.
+    pull_policy: never
+    container_name: glamour-pos
+    mem_limit: 256m
+    command: ["/app/glamour-pos"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - ../../glamour-go/.env
+    environment:
+      <<: *backend-env
+      PORT: "6001"
+      POS_PORT: "6001"
+      POS_COOKIE_PATH: /api/pos/auth
+      OTEL_SERVICE_NAME: glamour-pos
+      OIDC_JWKS_URL: http://glamour-authentik-server:9000/application/o/glamour-pos/jwks/
+      # S2S hacia la API también por el gateway (REQUIRE_GATEWAY).
+      MAIN_API_URL: http://glamour-kong:8000/api/v1
+    volumes:
+      - ../../uploads:/app/uploads
+    depends_on:
+      redis:
+        condition: service_healthy
+      glamour-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:6001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ── Frontends ─────────────────────────────────────────────────────────────
+  storefront:
+    <<: *comun
+    build:
+      context: ../../storefront-next
+      dockerfile: Dockerfile
+      args:
+        IMAGE_HOST: http://glamour-kong:8000
+        NEXT_PUBLIC_API_URL: https://api.${DOMINIO_BASE}/api/v1
+        NEXT_PUBLIC_IMAGE_HOST: https://api.${DOMINIO_BASE}
+        NEXT_PUBLIC_SITE_URL: https://tienda.${DOMINIO_BASE}
+        NEXT_PUBLIC_OIDC_AUTHORITY: https://auth.${DOMINIO_BASE}/application/o/glamour-store/
+        NEXT_PUBLIC_OIDC_REDIRECT_URI: https://tienda.${DOMINIO_BASE}/auth/callback
+        NEXT_PUBLIC_WOMPI_PUBLIC_KEY: ""
+        NEXT_PUBLIC_WHATSAPP_CHECKOUT_NUMBER: ${WHATSAPP_CHECKOUT_NUMBER:-}
+    image: glamour-storefront:prod
+    container_name: glamour-storefront
+    mem_limit: 384m
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=256
+      API_URL: http://glamour-kong:8000/api/v1
+      IMAGE_HOST: http://glamour-kong:8000
+      NEXT_PUBLIC_IMAGE_HOST: https://api.${DOMINIO_BASE}
+      NEXT_PUBLIC_API_URL: https://api.${DOMINIO_BASE}/api/v1
+    depends_on:
+      kong:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000 >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  admin-panel:
+    <<: *comun
+    build:
+      context: ../../admin-panel
+      dockerfile: Dockerfile
+      args:
+        VITE_MAIN_API_URL: https://api.${DOMINIO_BASE}/api/v1
+        VITE_POS_API_URL: https://api.${DOMINIO_BASE}/pos
+        VITE_OIDC_AUTHORITY: https://auth.${DOMINIO_BASE}/
+        VITE_OIDC_METADATA_URL: https://auth.${DOMINIO_BASE}/application/o/glamour-admin/.well-known/openid-configuration
+        VITE_OIDC_REDIRECT_URI: https://admin.${DOMINIO_BASE}/auth/callback
+        VITE_STORE_URL: https://tienda.${DOMINIO_BASE}
+    image: glamour-admin:prod
+    container_name: glamour-admin
+    mem_limit: 64m
+    volumes:
+      # Mismo nginx del repo, pero reenviando el https que ve Caddy.
+      - ./generado/admin-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      kong:
+        condition: service_healthy
+
+  pos-frontend:
+    <<: *comun
+    build:
+      context: ../../pos-frontend
+      dockerfile: Dockerfile
+    image: glamour-pos-frontend:prod
+    container_name: glamour-pos-frontend
+    mem_limit: 64m
+    volumes:
+      - ./generado/pos-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      kong:
+        condition: service_healthy
+
+volumes:
+  caddy_data:
+  caddy_config:
+  redis_data:
+  meili_data:
+  authentik_pg:

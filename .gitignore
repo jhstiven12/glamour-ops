@@ -15,3 +15,11 @@ trendy_*.xlsx
 # Secretos locales (gateway, etc.)
 .env
 node_modules/
+
+# Producción: datos del despliegue y archivos generados por instalar.sh
+produccion/datos.env
+produccion/generado/
+# …pero la marca de Authentik sí se versiona (el servidor la necesita)
+!produccion/authentik/media/public/*.png
+!produccion/authentik/media/public/*.jpg
+!produccion/authentik/custom-templates/if/*.html

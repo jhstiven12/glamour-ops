@@ -1,0 +1,104 @@
+{% extends "base/skeleton.html" %}
+{# GLAMOUR override de if/flow.html — añade enlace fijo "Volver a la tienda" (storefront :3000). Probado en authentik 2025.10. #}
+
+{% load static %}
+{% load authentik_core %}
+
+{% block head_before %}
+{{ block.super }}
+<link rel="prefetch" href="{{ flow_background_url }}" />
+{% if flow.compatibility_mode and not inspector %}
+<script>ShadyDOM = { force: true };</script>
+{% endif %}
+{% include "base/header_js.html" %}
+<script>
+window.authentik.flow = {
+    "layout": "{{ flow.layout }}",
+};
+</script>
+{% endblock %}
+
+{% block head %}
+<script src="{% versioned_script 'dist/flow/FlowInterface-%v.js' %}" type="module"></script>
+<style>
+:root {
+    --ak-flow-background: url("{{ flow_background_url }}");
+}
+
+/* ── GLAMOUR · botón "Volver a la tienda" ───────────────────────────────
+ * Vive en el light DOM (fuera del shadow root del executor), así que se
+ * estiliza aquí — la brand CSS no lo alcanza. */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;600&display=swap');
+
+.glamour-back-to-store {
+    position: fixed;
+    top: 22px;
+    left: 22px;
+    z-index: 1000;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 16px 9px 12px;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: rgba(255, 255, 255, 0.82) !important;
+    text-decoration: none !important;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.55);
+    transition: background 180ms ease, border-color 180ms ease,
+                color 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+                box-shadow 180ms ease;
+}
+.glamour-back-to-store svg {
+    width: 16px;
+    height: 16px;
+    transition: transform 200ms ease, color 200ms ease;
+}
+.glamour-back-to-store:hover {
+    color: #ffffff !important;
+    background: rgba(230, 15, 118, 0.16);
+    border-color: rgba(230, 15, 118, 0.5);
+    transform: translateY(-1px);
+    box-shadow: 0 12px 28px -12px rgba(230, 15, 118, 0.5);
+}
+.glamour-back-to-store:hover svg {
+    transform: translateX(-3px);
+    color: #ff3d9a;
+}
+.glamour-back-to-store:active { transform: translateY(0); }
+.glamour-back-to-store:focus-visible {
+    outline: 2px solid rgba(230, 15, 118, 0.8);
+    outline-offset: 2px;
+}
+@media (max-width: 520px) {
+    .glamour-back-to-store {
+        top: 14px;
+        left: 14px;
+        padding: 8px 13px 8px 10px;
+        font-size: 12.5px;
+    }
+}
+</style>
+{% endblock %}
+
+{% block body %}
+{# URL/label de la tienda parametrizados vía Brand.attributes (poblados desde el env STORE_URL en bootstrap.py). Fallback a localhost:3000. #}
+<a class="glamour-back-to-store" href="{{ brand.attributes.store_url|default:'http://localhost:3000' }}" aria-label="{{ brand.attributes.store_label|default:'Volver a la tienda' }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M19 12H5" />
+        <path d="M12 19l-7-7 7-7" />
+    </svg>
+    <span>{{ brand.attributes.store_label|default:'Volver a la tienda' }}</span>
+</a>
+<ak-skip-to-content></ak-skip-to-content>
+<ak-message-container></ak-message-container>
+<ak-flow-executor flowSlug="{{ flow.slug }}">
+    <ak-loading></ak-loading>
+</ak-flow-executor>
+{% endblock %}

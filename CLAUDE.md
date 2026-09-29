@@ -138,3 +138,8 @@ python3 fix_shade_colors.py --apply
 # Sembrar datos iniciales (desde glamour-go/)
 go run ./cmd/seed-data
 ```
+
+## 🚀 Producción
+
+Despliegue en Oracle Cloud (Ampere A1, arm64): `ops/produccion/instalar.sh`. Guía y traspaso para el agente instalador en `ops/produccion/DESPLIEGUE_PRODUCCION.md`. En producción nunca se corre `seed-data` ni datos de demo.
+
