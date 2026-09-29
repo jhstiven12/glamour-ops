@@ -103,5 +103,66 @@ start_all
         self.assertIn('no respondió', resultado.stderr)
 
 
+    def test_pid_reutilizado_no_cuenta_como_activo(self):
+        resultado = self.ejecutar('''
+sleep 30 & otro=$!
+trap 'kill $otro' EXIT
+printf '%s 1\\n' "$otro" > "$(pid_file prueba)"
+! running prueba || exit 1
+printf '%s %s\\n' "$otro" "$(inicio_proceso "$otro")" > "$(pid_file prueba)"
+running prueba || exit 2
+printf '%s\\n' "$otro" > "$(pid_file prueba)"
+running prueba
+''')
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_servicio_desconocido_no_detiene_nada(self):
+        resultado = self.ejecutar('''
+stop_one() { printf 'no debe detener'; }
+restart_one inexistente
+''')
+        self.assertEqual(resultado.returncode, 2)
+        self.assertIn('desconocido', resultado.stderr)
+        self.assertNotIn('no debe detener', resultado.stdout)
+
+    def test_logs_sin_archivo_falla(self):
+        resultado = self.ejecutar('mostrar_logs api')
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn('Aún no hay log', resultado.stderr)
+
+    def test_rotacion_de_log(self):
+        resultado = self.ejecutar('''
+NATIVE_LOG_MAX_MB=0
+printf 'viejo' > "$(log_file prueba)"
+rotar_log prueba
+[[ ! -f "$(log_file prueba)" && "$(cat "$(log_file prueba).1")" == viejo ]]
+''')
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_npm_solo_instala_si_hace_falta(self):
+        resultado = self.ejecutar('''
+app="$PID_DIR/app"; mkdir -p "$app"
+printf '{}' > "$app/package.json"; printf '{}' > "$app/package-lock.json"
+npm() { printf '%s\\n' "$1" >> "$PID_DIR/llamadas"; mkdir -p node_modules; touch node_modules/.package-lock.json; }
+asegurar_npm "$app" || exit 1
+[[ "$(cat "$PID_DIR/llamadas")" == ci ]] || exit 2
+asegurar_npm "$app" || exit 3
+[[ "$(wc -l < "$PID_DIR/llamadas")" -eq 1 ]] || exit 4
+touch -d '+1 min' "$app/package-lock.json"
+asegurar_npm "$app" || exit 5
+[[ "$(wc -l < "$PID_DIR/llamadas")" -eq 2 ]]
+''')
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_npm_desactivado_falla_con_mensaje(self):
+        resultado = self.ejecutar('''
+NATIVE_NPM_INSTALL=0
+app="$PID_DIR/app"; mkdir -p "$app"; printf '{}' > "$app/package.json"
+asegurar_npm "$app"
+''')
+        self.assertNotEqual(resultado.returncode, 0)
+        self.assertIn('NATIVE_NPM_INSTALL=0', resultado.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
