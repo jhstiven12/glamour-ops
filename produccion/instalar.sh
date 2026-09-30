@@ -464,11 +464,13 @@ EOF
       esperar "replica set rs0 primario" 24 mongo_shell --eval 'if (!db.hello().isWritablePrimary) quit(1)'
       mongo_shell admin --eval "
         if (!db.getUser('mongoAdmin')) db.createUser({user:'mongoAdmin', pwd:'${MONGO_ROOT_PASSWORD}', roles:['root']});
-        const g = db.getSiblingDB('glamour');
-        if (!g.getUser('glamour')) g.createUser({user:'glamour', pwd:'${MONGO_APP_PASSWORD}', roles:[{role:'readWrite', db:'glamour'}]});
-      " >>"$LOG" 2>&1 || fallar "no se crearon los usuarios de MongoDB"
+      " >>"$LOG" 2>&1 || fallar "no se creó el usuario administrador de MongoDB"
     fi
     esperar "MongoDB ARM64 autenticado" 24 mongo_admin --eval 'if (!db.hello().isWritablePrimary) quit(1)'
+    mongo_admin --eval "
+      const g = db.getSiblingDB('glamour');
+      if (!g.getUser('glamour')) g.createUser({user:'glamour', pwd:'${MONGO_APP_PASSWORD}', roles:[{role:'readWrite', db:'glamour'}]});
+    " >>"$LOG" 2>&1 || fallar "no se creó el usuario de aplicación de MongoDB"
     ok "MongoDB $(mongo_version | awk 'NR==1 {print $3}') · imagen $imagen_mongo · volumen persistente · rs0 · auth"
     info "base glamour: $(mongo_admin --eval 'db.getSiblingDB("glamour").getCollectionNames().length') colecciones"
     return 0
@@ -548,18 +550,20 @@ EOF
   if [[ "$con_auth" == 0 ]]; then
     escribir_mongod_conf 0
     systemctl enable --now mongod >/dev/null 2>&1; systemctl restart mongod
-    esperar "mongod arriba" 24 mongosh --quiet --eval 'db.runCommand({ping:1})'
-    mongosh --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]}) }' >>"$LOG" 2>&1
-    esperar "replica set rs0 primario" 24 mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)'
-    mongosh --quiet admin --eval "
+    esperar "mongod arriba" 24 mongo_shell --eval 'db.runCommand({ping:1})'
+    mongo_shell --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]}) }' >>"$LOG" 2>&1
+    esperar "replica set rs0 primario" 24 mongo_shell --eval 'if (!db.hello().isWritablePrimary) quit(1)'
+    mongo_shell admin --eval "
       if (!db.getUser('mongoAdmin')) db.createUser({user:'mongoAdmin', pwd:'${MONGO_ROOT_PASSWORD}', roles:['root']});
-      const g = db.getSiblingDB('glamour');
-      if (!g.getUser('glamour')) g.createUser({user:'glamour', pwd:'${MONGO_APP_PASSWORD}', roles:[{role:'readWrite', db:'glamour'}]});
-    " >>"$LOG" 2>&1 || fallar "no se crearon los usuarios de MongoDB"
+    " >>"$LOG" 2>&1 || fallar "no se creó el usuario administrador de MongoDB"
     escribir_mongod_conf 1
     systemctl restart mongod
   fi
   esperar "MongoDB con autenticación" 24 mongo_admin --eval 'if (!db.hello().isWritablePrimary) quit(1)'
+  mongo_admin --eval "
+    const g = db.getSiblingDB('glamour');
+    if (!g.getUser('glamour')) g.createUser({user:'glamour', pwd:'${MONGO_APP_PASSWORD}', roles:[{role:'readWrite', db:'glamour'}]});
+  " >>"$LOG" 2>&1 || fallar "no se creó el usuario de aplicación de MongoDB"
   local colecciones
   colecciones=$(mongo_admin --eval 'db.getSiblingDB("glamour").getCollectionNames().length')
   ok "MongoDB $(mongod --version | awk 'NR==1 {print $3}') · rs0 · auth · escucha en 127.0.0.1 y ${ip_docker}"
