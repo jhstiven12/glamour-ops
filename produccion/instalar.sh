@@ -699,7 +699,8 @@ cuentas_de_servicio() {
   docker exec glamour-authentik-server ak shell -c "exec(open('/tmp/cs.py').read())" >>"$LOG" 2>&1 || fallar "cuentas_servicio.py falló"
   poner_var "$SECRETOS" AUTHENTIK_TOKEN_CONSULTA "$(docker exec glamour-authentik-server cat /tmp/glamour-token-consulta.key)"
   poner_var "$SECRETOS" AUTHENTIK_TOKEN_POS "$(docker exec glamour-authentik-server cat /tmp/glamour-token-pos.key)"
-  docker exec glamour-authentik-server rm -f /tmp/cs.py /tmp/glamour-token-consulta.key /tmp/glamour-token-pos.key
+  docker exec -u 0 glamour-authentik-server rm -f /tmp/cs.py /tmp/glamour-token-consulta.key /tmp/glamour-token-pos.key \
+    || fallar "no se pudieron borrar los temporales sensibles de Authentik"
   escribir_go_env
   ok "cuentas de servicio: glamour-consulta-identidades y glamour-pos-provisioner"
 }
