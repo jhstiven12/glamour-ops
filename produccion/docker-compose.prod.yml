@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — PRODUCCIÓN (cualquier servidor Ubuntu x86_64/arm64, desde 1 CPU y 6 GB)
+#  GLAMOUR — PRODUCCIÓN (Ubuntu 22.04/24.04 o Oracle Linux 9.8+ x86_64/RHCK; desde 1 CPU y 6 GB)
 #
 #  Lo levanta ops/produccion/instalar.sh. A mano, siempre desde esta carpeta:
 #    docker compose --env-file .env -f docker-compose.prod.yml up -d

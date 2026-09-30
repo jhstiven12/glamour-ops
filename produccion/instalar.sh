@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — instalación de PRODUCCIÓN en cualquier servidor Ubuntu 22.04/24.04
-#  (x86_64 o arm64; pensado para servidores pequeños desde 1 CPU y 6 GB: Oracle
-#  Ampere A1, AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo…).
+#  GLAMOUR — instalación de PRODUCCIÓN en Ubuntu 22.04/24.04 o Oracle Linux 9.8+
+#  (x86_64 o arm64 en Ubuntu; x86_64/RHCK en Oracle Linux).
 #  Guía: DESPLIEGUE_PRODUCCION.md
 #
 #    sudo ./instalar.sh                 # todo, del paso 1 al 14
@@ -178,7 +177,7 @@ mongo_admin() {
 PASOS=(
   "Requisitos del servidor"
   "Sistema: swap, zona horaria, parches automáticos"
-  "Firewall del servidor (ufw o iptables)"
+  "Firewall del servidor (firewalld, ufw o iptables)"
   "Docker Engine y Compose"
   "Código: repos en la versión elegida"
   "MongoDB nativo con replica set y autenticación"
@@ -196,7 +195,16 @@ paso_1() {
   [[ "$(id -u)" -eq 0 ]] || fallar "ejecuta con sudo"
   # shellcheck source=/dev/null
   . /etc/os-release
-  [[ "$ID" == ubuntu && "$VERSION_ID" =~ ^(22\.04|24\.04)$ ]] || fallar "se espera Ubuntu 22.04 o 24.04 (es $PRETTY_NAME)"
+  local sistema
+  if [[ "$ID" == ubuntu && "$VERSION_ID" =~ ^(22\.04|24\.04)$ ]]; then
+    sistema="Ubuntu $VERSION_ID"
+  elif [[ "$ID" == ol && "$VERSION_ID" =~ ^9\.[0-9]+$ ]]; then
+    sistema="Oracle Linux $VERSION_ID"
+    [[ "$(uname -m)" == x86_64 ]] || fallar "MongoDB Community en Oracle Linux requiere x86_64; arquitectura detectada: $(uname -m)"
+    [[ "$(uname -r)" != *uek* ]] || fallar "MongoDB Community no soporta UEK. Arranca Oracle Linux con RHCK (Red Hat Compatible Kernel) y vuelve a ejecutar el instalador"
+  else
+    fallar "se espera Ubuntu 22.04/24.04 u Oracle Linux 9.x (es $PRETTY_NAME)"
+  fi
   [[ "$(uname -m)" =~ ^(x86_64|aarch64)$ ]] || fallar "arquitectura $(uname -m) no soportada (x86_64 o aarch64)"
   local ram_mb; ram_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
   (( ram_mb >= 3800 )) || fallar "RAM ${ram_mb} MB: se necesitan al menos 4 GB (recomendado 6 GB)"
@@ -204,7 +212,7 @@ paso_1() {
   local disco_gb; disco_gb=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
   (( disco_gb >= 20 )) || fallar "disco libre ${disco_gb} GB: se necesitan al menos 20 GB"
   cargar_datos
-  ok "Ubuntu $VERSION_ID $(uname -m) · $(nproc) CPU · RAM ${ram_mb} MB · disco libre ${disco_gb} GB · proveedor: $(detectar_proveedor)"
+  ok "$sistema $(uname -m) · $(nproc) CPU · RAM ${ram_mb} MB · disco libre ${disco_gb} GB · proveedor: $(detectar_proveedor)"
   ok "dominio base: $DOMINIO_BASE"
   if ! getent hosts "auth.$DOMINIO_BASE" | grep -q "$IP_PUBLICA"; then
     aviso "auth.$DOMINIO_BASE no resuelve aún a $IP_PUBLICA (con dominio propio, revisa los registros A)"
@@ -212,10 +220,19 @@ paso_1() {
 }
 
 paso_2() {
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq >>"$LOG" 2>&1 || fallar "apt-get update"
-  apt-get install -y -qq git curl jq python3 openssl ca-certificates gnupg \
-    unattended-upgrades chrony >>"$LOG" 2>&1 || fallar "no se instalaron los paquetes base"
+  # shellcheck source=/dev/null
+  . /etc/os-release
+  if [[ "$ID" == ol ]]; then
+    dnf -q makecache >>"$LOG" 2>&1 || fallar "dnf makecache"
+    dnf install -y -q git curl jq python3 openssl ca-certificates gnupg2 chrony \
+      dnf-plugins-core firewalld >>"$LOG" 2>&1 || fallar "no se instalaron los paquetes base"
+    systemctl enable --now chronyd >/dev/null 2>&1 || fallar "no se inició chronyd"
+  else
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq >>"$LOG" 2>&1 || fallar "apt-get update"
+    apt-get install -y -qq git curl jq python3 openssl ca-certificates gnupg \
+      unattended-upgrades chrony >>"$LOG" 2>&1 || fallar "no se instalaron los paquetes base"
+  fi
   local swap_mb ram_mb tam
   swap_mb=$(free -m | awk '/^Swap:/ {print $2}')
   ram_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
@@ -234,7 +251,9 @@ vm.overcommit_memory=1
 EOF
   sysctl -q --system
   timedatectl set-timezone America/Bogota
-  dpkg-reconfigure -f noninteractive unattended-upgrades >>"$LOG" 2>&1 || true
+  if [[ "$ID" == ubuntu ]]; then
+    dpkg-reconfigure -f noninteractive unattended-upgrades >>"$LOG" 2>&1 || true
+  fi
   ok "swap $(swapon --show --noheadings --bytes | awk '{printf "%.1f GB", $3/1073741824}') · swappiness 10 · $(timedatectl show -p Timezone --value)"
 }
 
@@ -242,7 +261,19 @@ paso_3() {
   # 80/443 al mundo y 27017 solo desde las redes de Docker (backends → mongod).
   # Los puertos publicados por Docker no pasan por INPUT, pero el tráfico de
   # los contenedores hacia mongod en el host sí.
-  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+  if [[ -f /etc/oracle-release ]] || [[ "${ID:-}" == ol ]]; then
+    systemctl enable --now firewalld >/dev/null 2>&1 || fallar "no se inició firewalld"
+    local zona
+    zona=$(firewall-cmd --get-default-zone 2>/dev/null) || fallar "firewalld no está disponible"
+    firewall-cmd --zone="$zona" --add-service=ssh >/dev/null \
+      && firewall-cmd --permanent --zone="$zona" --add-service=ssh >/dev/null \
+      && firewall-cmd --permanent --zone="$zona" --add-port=80/tcp >/dev/null \
+      && firewall-cmd --permanent --zone="$zona" --add-port=443/tcp >/dev/null \
+      && firewall-cmd --permanent --zone="$zona" --add-port=443/udp >/dev/null \
+      && firewall-cmd --permanent --zone="$zona" --add-rich-rule='rule family="ipv4" source address="172.16.0.0/12" port port="27017" protocol="tcp" accept' >/dev/null \
+      && firewall-cmd --reload >/dev/null || fallar "firewalld: no se aplicaron las reglas de red"
+    ok "firewalld ($zona): SSH, 80/tcp, 443/tcp+udp y 27017 solo desde Docker"
+  elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
     ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && ufw allow 443/udp >/dev/null \
       && ufw allow from 172.16.0.0/12 to any port 27017 proto tcp >/dev/null || fallar "ufw: no se agregaron las reglas"
     ok "ufw: abiertos 80/tcp, 443/tcp+udp; 27017 solo desde Docker"
@@ -284,14 +315,18 @@ paso_3() {
 
 paso_4() {
   if ! command -v docker >/dev/null 2>&1; then
-    install -m 0755 -d /etc/apt/keyrings
-    curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc || fallar "clave de Docker"
-    chmod a+r /etc/apt/keyrings/docker.asc
-    # shellcheck source=/dev/null
     . /etc/os-release
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
-    apt-get update -qq >>"$LOG" 2>&1
-    apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >>"$LOG" 2>&1 || fallar "no se instaló Docker"
+    if [[ "$ID" == ol ]]; then
+      dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo >>"$LOG" 2>&1 || fallar "no se agregó el repositorio de Docker para RHEL"
+      dnf install -y -q docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >>"$LOG" 2>&1 || fallar "no se instaló Docker"
+    else
+      install -m 0755 -d /etc/apt/keyrings
+      curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc || fallar "clave de Docker"
+      chmod a+r /etc/apt/keyrings/docker.asc
+      echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
+      apt-get update -qq >>"$LOG" 2>&1
+      apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >>"$LOG" 2>&1 || fallar "no se instaló Docker"
+    fi
   fi
   mkdir -p /etc/docker
   if [[ ! -f /etc/docker/daemon.json ]]; then
@@ -349,31 +384,52 @@ paso_6() {
   # shellcheck source=/dev/null
   . /etc/os-release
   local serie="7.0"
-  # MongoDB 7.0 no publica paquetes para 24.04: ahí va 8.0 (mismo driver).
-  [[ "$VERSION_ID" == 24.04 ]] && serie="8.0"
+  # MongoDB 7.0 no publica paquetes para Ubuntu 24.04; Oracle Linux 9 usa RPM 8.0.
+  [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] && serie="8.0"
+  [[ "$ID" == ol ]] && serie="8.0"
+  local mongo_usuario=mongodb mongo_dbpath=/var/lib/mongodb mongo_keyfile=/etc/mongod.key
+  if [[ "$ID" == ol ]]; then
+    mongo_usuario=mongod
+    mongo_dbpath=/var/lib/mongo
+    mongo_keyfile="$mongo_dbpath/mongod.key"
+  fi
   if ! command -v mongod >/dev/null 2>&1; then
-    curl -fsSL "https://pgp.mongodb.com/server-${serie}.asc" | gpg --dearmor -o "/usr/share/keyrings/mongodb-server-${serie}.gpg" || fallar "clave de MongoDB"
-    echo "deb [ arch=arm64,amd64 signed-by=/usr/share/keyrings/mongodb-server-${serie}.gpg ] https://repo.mongodb.org/apt/ubuntu ${VERSION_CODENAME}/mongodb-org/${serie} multiverse" \
-      > "/etc/apt/sources.list.d/mongodb-org-${serie}.list"
-    apt-get update -qq >>"$LOG" 2>&1
-    apt-get install -y -qq mongodb-org >>"$LOG" 2>&1 || fallar "no se instaló mongodb-org ${serie}"
+    if [[ "$ID" == ol ]]; then
+      cat > "/etc/yum.repos.d/mongodb-org-${serie}.repo" <<EOF
+[mongodb-org-${serie}]
+name=MongoDB Repository
+baseurl=https://repo.mongodb.org/yum/redhat/9/mongodb-org/${serie}/x86_64/
+gpgcheck=1
+enabled=1
+gpgkey=https://pgp.mongodb.com/server-${serie}.asc
+EOF
+      dnf install -y -q mongodb-org >>"$LOG" 2>&1 || fallar "no se instaló mongodb-org ${serie}"
+    else
+      curl -fsSL "https://pgp.mongodb.com/server-${serie}.asc" | gpg --dearmor -o "/usr/share/keyrings/mongodb-server-${serie}.gpg" || fallar "clave de MongoDB"
+      echo "deb [ arch=arm64,amd64 signed-by=/usr/share/keyrings/mongodb-server-${serie}.gpg ] https://repo.mongodb.org/apt/ubuntu ${VERSION_CODENAME}/mongodb-org/${serie} multiverse" \
+        > "/etc/apt/sources.list.d/mongodb-org-${serie}.list"
+      apt-get update -qq >>"$LOG" 2>&1
+      apt-get install -y -qq mongodb-org >>"$LOG" 2>&1 || fallar "no se instaló mongodb-org ${serie}"
+    fi
   fi
   # docker0 existe desde el paso 4; mongod escucha ahí para los contenedores.
   local ip_docker; ip_docker=$(ip -4 addr show docker0 | awk '/inet / {print $2}' | cut -d/ -f1)
   [[ -n "$ip_docker" ]] || fallar "no hay interfaz docker0"
-  if [[ ! -f /etc/mongod.key ]]; then
-    openssl rand -base64 756 > /etc/mongod.key
-    chown mongodb:mongodb /etc/mongod.key; chmod 400 /etc/mongod.key
+  if [[ ! -f "$mongo_keyfile" ]]; then
+    openssl rand -base64 756 > "$mongo_keyfile"
+    chown "$mongo_usuario:$mongo_usuario" "$mongo_keyfile"; chmod 400 "$mongo_keyfile"
   fi
   local con_auth=0
   grep -q 'authorization: enabled' /etc/mongod.conf 2>/dev/null && con_auth=1
   escribir_mongod_conf() {
     local seguridad=""
-    [[ "$1" == 1 ]] && seguridad=$'security:\n  authorization: enabled\n  keyFile: /etc/mongod.key'
+    if [[ "$1" == 1 ]]; then
+      seguridad=$(printf 'security:\n  authorization: enabled\n  keyFile: %s' "$mongo_keyfile")
+    fi
     cat > /etc/mongod.conf <<EOF
 # GLAMOUR producción — generado por instalar.sh
 storage:
-  dbPath: /var/lib/mongodb
+  dbPath: ${mongo_dbpath}
   wiredTiger:
     engineConfig:
       cacheSizeGB: 0.4

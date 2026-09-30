@@ -4,7 +4,7 @@
 
 ## 1. Qué se instala
 
-Cualquier servidor **Ubuntu 22.04 o 24.04, x86_64 o arm64, de 1 CPU y 6 GB de RAM o más**, con toda la plataforma. Sirven Oracle Cloud (Ampere A1, gratuito), AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo, Vultr o un servidor propio. Sin dominio propio (se usa `sslip.io`), sin pagos en línea y sin correo por ahora. La base de datos queda **vacía**, con un único usuario: el **admin base**.
+Servidor **Ubuntu 22.04/24.04 (x86_64 o arm64)** u **Oracle Linux Server 9.8 o posterior (x86_64 con RHCK)**, desde 1 CPU y 6 GB de RAM recomendados, con toda la plataforma. Sirven Oracle Cloud, AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo, Vultr o un servidor propio. Sin dominio propio (se usa `sslip.io`), sin pagos en línea y sin correo por ahora. La base de datos queda **vacía**, con el admin base.
 
 ```
 Internet ──► 80/443 ─► Caddy (HTTPS automático, Let's Encrypt)
@@ -39,12 +39,14 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
 ## 2. Antes de empezar (lo hace la persona dueña, no el agente)
 
 1. **Servidor** en el proveedor que se prefiera:
-   - **Ubuntu 22.04** (recomendado; con 24.04 el script instala MongoDB 8.0 en vez de 7.0).
-   - **x86_64 o arm64**, desde **1 CPU**.
+   - **Ubuntu 22.04/24.04** o **Oracle Linux Server 9.8+**.
+   - Ubuntu admite **x86_64 o arm64**. Oracle Linux requiere **x86_64 con RHCK (Red Hat Compatible Kernel)**; MongoDB no soporta Oracle Linux con UEK (Unbreakable Enterprise Kernel).
+   - En Oracle Linux, confirma `uname -r` y que la salida no contenga `uek` antes de instalar.
+   - Desde **1 CPU**.
    - **6 GB de RAM** recomendados. Con 4 GB funciona, pero ajustado; con menos, el script se detiene.
    - Disco de **50 GB** o más (mínimo 20 GB libres).
    - IP pública fija.
-2. **Firewall del proveedor**, si tiene uno en su panel: permitir **TCP 80** y **TCP 443** desde cualquier origen, además de SSH 22. El script abre el firewall *dentro* del servidor (`ufw` o `iptables`), pero no puede tocar el del panel.
+2. **Firewall del proveedor**, si tiene uno en su panel: permitir **TCP 80** y **TCP 443** desde cualquier origen, además de SSH 22. El script configura el firewall del host (`firewalld` en Oracle Linux; `ufw` o `iptables` en Ubuntu), pero no puede cambiar las reglas del panel.
 
    | Proveedor | Dónde se abre |
    |---|---|
@@ -55,7 +57,7 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
    | DigitalOcean / Hetzner / Vultr | Solo si se creó un *Cloud Firewall*; si no, nada |
    | Contabo / servidor propio | Normalmente nada; si hay router o NAT, reenviar 80 y 443 al servidor |
 
-3. **Acceso SSH** para el agente, con un usuario con sudo: `ubuntu` en Oracle, AWS y la mayoría; `root` en DigitalOcean y Hetzner.
+3. **Acceso SSH** para el agente, con un usuario con sudo: normalmente `opc` en Oracle Linux de OCI, `ubuntu` en Ubuntu y `root` en algunas imágenes de DigitalOcean/Hetzner.
 4. **Token de GitHub de solo lectura** (*fine-grained*, permiso *Contents: Read*) para los repos privados `glamour-api`, `glamour-storefront`, `glamour-admin`, `glamour-pos` y `glamour-ops`.
 5. **Datos del admin base:** correo real y, opcionalmente, nombre y usuario. La IP pública se detecta sola si se deja vacía en `datos.env`.
 
@@ -90,12 +92,12 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 
 | Paso | Qué hace | Qué verificar |
 |---|---|---|
-| 1 | Requisitos (Ubuntu, arquitectura, RAM, disco), proveedor detectado, IP pública y lectura de `datos.env` | Imprime el dominio base |
+| 1 | Requisitos (SO, kernel compatible, arquitectura, RAM, disco), proveedor detectado, IP pública y lectura de `datos.env` | Imprime el dominio base |
 | 2 | Paquetes base, swap de 3 GB, `swappiness`, zona `America/Bogota`, parches automáticos | `swapon --show` |
-| 3 | iptables de la instancia: abre 80/443 y 27017 solo desde Docker, y lo persiste | `sudo iptables -L INPUT -n --line-numbers` (las reglas ACCEPT deben quedar **antes** del REJECT) |
+| 3 | Firewall del host: `firewalld` en Oracle Linux, `ufw` o iptables en Ubuntu; abre 80/443 y limita MongoDB a Docker | Revisa `sudo firewall-cmd --list-all` en Oracle Linux |
 | 4 | Docker Engine y Compose v2, con rotación de logs | `docker compose version` |
 | 5 | Clona los repos como hermanos de `ops/`, en las `REF_*` | Muestra el hash de cada uno |
-| 6 | MongoDB con replica set `rs0`, autenticación y keyFile; usuarios `mongoAdmin` y `glamour` | "base glamour: 0 colecciones" |
+| 6 | MongoDB 8.0 RPM en Oracle Linux o paquetes de Ubuntu, con replica set `rs0`, autenticación y keyFile; usuarios `mongoAdmin` y `glamour` | "base glamour: 0 colecciones" |
 | 7 | Genera todos los secretos (`ops/produccion/.env`) y `/root/glamour-credenciales.txt` | Permisos `600` |
 | 8 | Levanta Authentik y espera a que esté sano (2 a 5 min la primera vez) | — |
 | 9 | Configura Authentik: apps, grupos, marca, registro de clientes, **solo el admin base** y las 2 cuentas de servicio | "cuentas de servicio: …" |
@@ -165,7 +167,7 @@ cat /root/glamour-credenciales.txt      # credenciales (solo root)
 
 - **Diario a las 03:00** en `/var/backups/glamour/<fecha>/`, con retención de 7 días. Log en `/var/log/glamour-respaldo.log`.
 - **Contenido:** `mongo-glamour.archive.gz`, `authentik.pgdump`, `uploads.tar.gz`, `secretos.tar.gz` y `SHA256SUMS`.
-- **Fuera del servidor (recomendado):** `sudo apt install rclone`, configurar el destino con `sudo rclone config` y añadir `GLAMOUR_RCLONE_DESTINO=<remoto>:<bucket>/glamour` a la línea de `/etc/cron.d/glamour-respaldo`. Sirve cualquier almacenamiento compatible: S3 de AWS, Google Cloud Storage, Azure Blob, Backblaze B2, Object Storage de Oracle (10 GB gratis), Google Drive…
+- **Fuera del servidor (recomendado):** instala `rclone` con `sudo apt install rclone` (Ubuntu) o `sudo dnf install rclone` (Oracle Linux), configura el destino con `sudo rclone config` y añade `GLAMOUR_RCLONE_DESTINO=<remoto>:<bucket>/glamour` a la línea de `/etc/cron.d/glamour-respaldo`. Sirve cualquier almacenamiento compatible: S3 de AWS, Google Cloud Storage, Azure Blob, Backblaze B2, Object Storage de Oracle (10 GB gratis), Google Drive…
 
 **Restaurar** (en este servidor o uno nuevo ya instalado con `instalar.sh`):
 
@@ -230,6 +232,7 @@ Para activar pagos o correo cuando estén listos, agregar las llaves reales de W
 
 **No probado:**
 - La corrida completa de `instalar.sh` en un servidor real, en cualquier proveedor.
+- La instalación en Oracle Linux 9.8, incluido el arranque con RHCK y las reglas de `firewalld`.
 - La emisión real de certificados en sslip.io.
 - Los tiempos de compilación con 1 CPU (en ARM o x86).
 - El login OIDC de punta a punta con los dominios públicos.
