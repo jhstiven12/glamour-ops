@@ -62,7 +62,7 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
 
 ### Versión a instalar
 
-El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. Las aplicaciones de la 1.0 están etiquetadas **`v1.0.0-stable`** (`glamour-api`, `glamour-storefront`, `glamour-admin` y `glamour-pos`), y `.env.prod.example` ya apunta a esa etiqueta.
+El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La API usa **`v1.0.1-stable`**, que incluye el paquete `pkg/uploads` requerido al compilar. Storefront, admin y POS usan **`v1.0.0-stable`**. `.env.prod.example` fija estas referencias.
 
 - `glamour-ops`, donde vive este instalador, va en **`v1.0.1-stable`**, la versión que funciona en cualquier proveedor. Se usa con `git -C ops checkout v1.0.1-stable` después de clonarlo (§3).
 - Si más adelante se quiere desplegar otra versión, basta cambiar las `REF_*` de `datos.env`.
