@@ -195,7 +195,7 @@ Los secretos de `secretos.tar.gz` solo se usan en un servidor **nuevo**: van ant
 
 | Síntoma | Causa y solución |
 |---|---|
-| Paso 10 no obtiene el certificado | Casi siempre falta abrir 80/443 en el **firewall del proveedor** (§2). Comprobar desde fuera: `curl -v http://tienda.<dominio>`. Mientras tanto: `docker logs glamour-caddy`. |
+| Paso 10 no obtiene el certificado | El instalador valida Caddy por loopback para evitar bloqueos de hairpin NAT. Si vence el plazo, comprobar desde otro equipo `curl -v http://tienda.<dominio>` y abrir TCP 80/443 en el **firewall del proveedor** (§2); revisar también `docker logs --tail 100 glamour-caddy` y `/var/log/glamour-instalacion.log`. |
 | Let's Encrypt responde *rate limit* en sslip.io | El dominio `sslip.io` es compartido y a veces alcanza el límite semanal. Esperar y reintentar el paso 10, o usar un dominio propio (§10). |
 | Paso 11 falla compilando `storefront` (killed / exit 137) | Falta memoria. Subir el swap a 6 GB (`swapoff /swapfile; fallocate -l 6G /swapfile; mkswap /swapfile; swapon /swapfile`) y `--desde 11`. |
 | El panel dice "Token inválido" o Kong responde 401 a todo | Las claves de Authentik no están en Kong. Correr `sudo systemctl start glamour-sync-jwks.service` y revisar `journalctl -u glamour-sync-jwks`. |

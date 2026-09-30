@@ -707,8 +707,21 @@ cuentas_de_servicio() {
 paso_10() {
   cargar_datos; cargar_secretos
   "${COMPOSE[@]}" up -d caddy >>"$LOG" 2>&1 || fallar "no arrancó Caddy"
-  info "Let's Encrypt emite los certificados (necesita 80/443 abiertos también en el firewall del proveedor)…"
-  esperar "HTTPS válido en $URL_AUTH" 36 curl -fsS -o /dev/null "$URL_AUTH/-/health/live/"
+  local host="auth.$DOMINIO_BASE" i
+  info "Esperando HTTPS de Caddy (máximo 5 minutos; validación local, sin depender del retorno a la IP pública)…"
+  for ((i = 1; i <= 60; i++)); do
+    if curl --resolve "$host:443:127.0.0.1" --connect-timeout 1 --max-time 2 \
+      -fsS -o /dev/null "https://$host/-/health/live/"; then
+      ok "HTTPS válido en $URL_AUTH"
+      return 0
+    fi
+    if (( i % 6 == 0 )); then
+      info "Caddy sigue esperando el certificado o Authentik; $(($i * 5)) s transcurridos…"
+    fi
+    sleep 3
+  done
+  docker logs --tail 40 glamour-caddy 2>&1 | tee -a "$LOG" >&2
+  fallar "HTTPS de Caddy no estuvo listo en 5 minutos. Verifica entrada TCP 80/443 en la Security List/NSG de Oracle Cloud y revisa $LOG"
 }
 
 paso_11() {
