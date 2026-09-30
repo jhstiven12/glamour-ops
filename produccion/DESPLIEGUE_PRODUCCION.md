@@ -4,7 +4,7 @@
 
 ## 1. Qué se instala
 
-Servidor **Ubuntu 22.04/24.04 (x86_64 o arm64)** u **Oracle Linux Server 9.8 o posterior (x86_64 con RHCK)**, desde 1 CPU y 6 GB de RAM recomendados, con toda la plataforma. Sirven Oracle Cloud, AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo, Vultr o un servidor propio. Sin dominio propio (se usa `sslip.io`), sin pagos en línea y sin correo por ahora. La base de datos queda **vacía**, con el admin base.
+Servidor **Ubuntu 22.04/24.04 (x86_64 o arm64)** u **Oracle Linux Server 9.8 o posterior**. Oracle Linux x86_64 instala MongoDB nativo con RHCK; Oracle Linux ARM64 usa temporalmente la imagen oficial `mongo:8.0` con volumen persistente. MongoDB no certifica Oracle Linux ARM64 ni UEK, así que esta combinación es un workaround temporal. Se recomienda 1 CPU y 6 GB de RAM. Sirven Oracle Cloud, AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo, Vultr o un servidor propio. Sin dominio propio (se usa `sslip.io`), sin pagos en línea y sin correo por ahora. La base de datos queda **vacía**, con el admin base.
 
 ```
 Internet ──► 80/443 ─► Caddy (HTTPS automático, Let's Encrypt)
@@ -12,7 +12,7 @@ Internet ──► 80/443 ─► Caddy (HTTPS automático, Let's Encrypt)
                          ├─ admin.<dominio>  ─► admin-panel (nginx) ─┐
                          ├─ pos.<dominio>    ─► pos-frontend (nginx) ─┤
                          ├─ api.<dominio>    ─► Kong (gateway) ◄──────┘
-                         │                        ├─ glamour-api  (Go)  ─┬─ MongoDB (nativo, systemd)
+                         │                        ├─ glamour-api  (Go)  ─┬─ MongoDB (nativo o contenedor ARM64)
                          │                        └─ glamour-pos  (Go)  ─┼─ Redis · Meilisearch
                          └─ auth.<dominio>   ─► Authentik (+ Postgres)   │
                                                                          └─ uploads/ (fotos)
@@ -26,7 +26,7 @@ Internet ──► 80/443 ─► Caddy (HTTPS automático, Let's Encrypt)
 
 | Servicio | Límite | Uso típico en reposo |
 |---|---|---|
-| MongoDB (nativo) | caché 0,4 GB | ~500–700 MB |
+| MongoDB | caché 0,4 GB | ~500–700 MB |
 | Authentik server / worker / Postgres | 700 / 450 / 256 MB | ~440 / 300 / 90 MB |
 | Meilisearch | 400 MB | ~60 MB vacío |
 | Kong | 300 MB | ~150 MB |
@@ -40,8 +40,7 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
 
 1. **Servidor** en el proveedor que se prefiera:
    - **Ubuntu 22.04/24.04** o **Oracle Linux Server 9.8+**.
-   - Ubuntu admite **x86_64 o arm64**. Oracle Linux requiere **x86_64 con RHCK (Red Hat Compatible Kernel)**; MongoDB no soporta Oracle Linux con UEK (Unbreakable Enterprise Kernel).
-   - En Oracle Linux, confirma `uname -r` y que la salida no contenga `uek` antes de instalar.
+   - Ubuntu admite **x86_64 o arm64**. Oracle Linux x86_64 requiere **RHCK (Red Hat Compatible Kernel)**. Oracle Linux ARM64 usa el contenedor oficial `mongo:8.0` como workaround temporal; MongoDB no certifica Oracle Linux ARM64 ni UEK.
    - Desde **1 CPU**.
    - **6 GB de RAM** recomendados. Con 4 GB funciona, pero ajustado; con menos, el script se detiene.
    - Disco de **50 GB** o más (mínimo 20 GB libres).
@@ -97,7 +96,7 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 | 3 | Firewall del host: `firewalld` en Oracle Linux, `ufw` o iptables en Ubuntu; abre 80/443 y limita MongoDB a Docker | Revisa `sudo firewall-cmd --list-all` en Oracle Linux |
 | 4 | Docker Engine y Compose v2, con rotación de logs | `docker compose version` |
 | 5 | Clona los repos como hermanos de `ops/`, en las `REF_*` | Muestra el hash de cada uno |
-| 6 | MongoDB 8.0 RPM en Oracle Linux o paquetes de Ubuntu, con replica set `rs0`, autenticación y keyFile; usuarios `mongoAdmin` y `glamour` | "base glamour: 0 colecciones" |
+| 6 | MongoDB nativo en Ubuntu/Oracle x86_64 o imagen oficial `mongo:8.0` en Oracle Linux ARM64; replica set `rs0`, autenticación y keyFile | "base glamour: 0 colecciones" |
 | 7 | Genera todos los secretos (`ops/produccion/.env`) y `/root/glamour-credenciales.txt` | Permisos `600` |
 | 8 | Levanta Authentik y espera a que esté sano (2 a 5 min la primera vez) | — |
 | 9 | Configura Authentik: apps, grupos, marca, registro de clientes, **solo el admin base** y las 2 cuentas de servicio | "cuentas de servicio: …" |
@@ -121,7 +120,7 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 - [ ] Desde un computador externo: `https://tienda.<dominio>`, `https://admin.<dominio>` y `https://pos.<dominio>` cargan con candado válido.
 - [ ] Desde fuera, `nmap -Pn <IP>` solo muestra 22, 80 y 443.
 - [ ] `docker stats --no-stream`: ningún contenedor cerca de su límite, y `free -m` con más de 1 GB disponible.
-- [ ] `sudo reboot`: a los 3 minutos todo vuelve solo (`docker ps` sano; `systemctl status mongod`).
+- [ ] `sudo reboot`: a los 3 minutos todo vuelve solo (`docker ps` sano; MongoDB nativo activo o contenedor `glamour-mongodb` activo).
 - [ ] Existe un respaldo en `/var/backups/glamour/<fecha>/` con `SHA256SUMS`.
 
 ## 5. Credenciales
@@ -147,7 +146,8 @@ $C ps                                   # estado
 $C logs -f --tail 100 glamour-api       # logs de un servicio
 $C restart glamour-pos                  # reiniciar uno
 docker stats --no-stream                # memoria
-sudo journalctl -u mongod -n 50         # MongoDB
+sudo journalctl -u mongod -n 50         # MongoDB nativo
+sudo docker logs --tail 100 glamour-mongodb # MongoDB en contenedor (Oracle ARM64)
 cat /root/glamour-credenciales.txt      # credenciales (solo root)
 ```
 
@@ -161,7 +161,7 @@ cat /root/glamour-credenciales.txt      # credenciales (solo root)
 2. Cambiar las `REF_*` de `datos.env` al mismo tag.
 3. `sudo -E ./instalar.sh --desde 5`. Actualiza el código, conserva secretos y datos, recompila y reinicia; la tienda queda sin servicio unos minutos mientras compila.
 
-**Apagar o encender:** `$C stop` / `$C start`. MongoDB es un servicio aparte: `sudo systemctl stop|start mongod`.
+**Apagar o encender:** `$C stop` / `$C start`. MongoDB nativo es un servicio aparte (`sudo systemctl stop|start mongod`); Oracle ARM64 usa `sudo docker stop|start glamour-mongodb`.
 
 ## 8. Respaldos y restauración
 
@@ -176,8 +176,13 @@ R=/var/backups/glamour/<fecha>; cd /opt/glamour/ops/produccion; C="docker compos
 sha256sum -c "$R/SHA256SUMS"
 $C stop glamour-api glamour-pos storefront authentik-server authentik-worker
 P=$(grep ^MONGO_ROOT_PASSWORD= .env | cut -d= -f2-)
-mongorestore --drop --gzip --archive="$R/mongo-glamour.archive.gz" \
-  --uri "mongodb://mongoAdmin:$P@127.0.0.1:27017/?authSource=admin&directConnection=true"
+if docker container inspect glamour-mongodb >/dev/null 2>&1; then
+  docker exec -i glamour-mongodb mongorestore --drop --gzip --archive \
+    --uri "mongodb://mongoAdmin:$P@127.0.0.1:27017/?authSource=admin&directConnection=true" < "$R/mongo-glamour.archive.gz"
+else
+  mongorestore --drop --gzip --archive="$R/mongo-glamour.archive.gz" \
+    --uri "mongodb://mongoAdmin:$P@127.0.0.1:27017/?authSource=admin&directConnection=true"
+fi
 docker exec -i glamour-authentik-postgres pg_restore -U authentik -d authentik --clean --if-exists < "$R/authentik.pgdump"
 sudo tar -C /opt/glamour -xzf "$R/uploads.tar.gz"
 $C start authentik-server authentik-worker glamour-api glamour-pos storefront
@@ -232,7 +237,7 @@ Para activar pagos o correo cuando estén listos, agregar las llaves reales de W
 
 **No probado:**
 - La corrida completa de `instalar.sh` en un servidor real, en cualquier proveedor.
-- La instalación en Oracle Linux 9.8, incluido el arranque con RHCK y las reglas de `firewalld`.
+- MongoDB en contenedor ARM64 sobre Oracle Linux 9.8, incluido el arranque en UEK, el volumen y la restauración del respaldo.
 - La emisión real de certificados en sslip.io.
 - Los tiempos de compilación con 1 CPU (en ARM o x86).
 - El login OIDC de punta a punta con los dominios públicos.

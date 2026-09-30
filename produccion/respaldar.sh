@@ -39,8 +39,14 @@ libre_mb=$(df -Pm "$DESTINO_BASE" | awk 'NR==2 {print $4}')
 (( libre_mb > 2048 )) || fallar "menos de 2 GB libres en $DESTINO_BASE ($libre_mb MB)"
 
 log "MongoDB…"
-mongodump --quiet --uri "mongodb://mongoAdmin:${MONGO_ROOT_PASSWORD}@127.0.0.1:27017/?authSource=admin&directConnection=true" \
-  --db glamour --archive="$DESTINO/mongo-glamour.archive.gz" --gzip || fallar "mongodump"
+if docker container inspect glamour-mongodb >/dev/null 2>&1; then
+  docker exec glamour-mongodb mongodump --quiet \
+    --uri "mongodb://mongoAdmin:${MONGO_ROOT_PASSWORD}@127.0.0.1:27017/?authSource=admin&directConnection=true" \
+    --db glamour --archive --gzip > "$DESTINO/mongo-glamour.archive.gz" || fallar "mongodump del contenedor"
+else
+  mongodump --quiet --uri "mongodb://mongoAdmin:${MONGO_ROOT_PASSWORD}@127.0.0.1:27017/?authSource=admin&directConnection=true" \
+    --db glamour --archive="$DESTINO/mongo-glamour.archive.gz" --gzip || fallar "mongodump"
+fi
 
 log "Authentik…"
 docker exec glamour-authentik-postgres pg_dump -U authentik -d authentik --format=custom --compress=6 \

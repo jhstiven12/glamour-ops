@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — PRODUCCIÓN (Ubuntu 22.04/24.04 o Oracle Linux 9.8+ x86_64/RHCK; desde 1 CPU y 6 GB)
+#  GLAMOUR — PRODUCCIÓN (Ubuntu 22.04/24.04 o Oracle Linux 9.8+; desde 1 CPU y 6 GB)
 #
 #  Lo levanta ops/produccion/instalar.sh. A mano, siempre desde esta carpeta:
 #    docker compose --env-file .env -f docker-compose.prod.yml up -d
@@ -11,7 +11,8 @@
 #    - Sin Mailpit, sin mocks de Wompi/MercadoPago, sin Asynqmon, sin
 #      OpenSearch/Vector: PAGOS_ONLINE=false, CORREO=false y OTEL apagado.
 #    - Cada servicio con límite de memoria (ver DESPLIEGUE_PRODUCCION.md).
-#    - MongoDB sigue nativo (systemd) en el host, ahora con autenticación.
+#    - MongoDB usa paquetes nativos (systemd), salvo Oracle Linux ARM64, que
+#      usa temporalmente la imagen oficial mongo:8.0 con volumen persistente.
 #
 #  Los repos se clonan como hermanos de ops/ (…/glamour-go, …/storefront-next,
 #  …/admin-panel, …/pos-frontend): las rutas de build son relativas a eso.
@@ -78,7 +79,7 @@ services:
       DOMINIO_BASE: ${DOMINIO_BASE}
       CORREO_LETSENCRYPT: ${CORREO_LETSENCRYPT}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,Z
       - caddy_data:/data
       - caddy_config:/config
     networks:
@@ -182,8 +183,8 @@ services:
       AUTHENTIK_WORKER__PROCESSES: "1"
       AUTHENTIK_WORKER__THREADS: "2"
     volumes:
-      - ./authentik/media:/media
-      - ./authentik/custom-templates:/templates:ro
+      - ./authentik/media:/media:z
+      - ./authentik/custom-templates:/templates:ro,z
     depends_on:
       authentik-postgres:
         condition: service_healthy
@@ -198,8 +199,8 @@ services:
     command: worker
     environment: *authentik-env
     volumes:
-      - ./authentik/media:/media
-      - ./authentik/custom-templates:/templates:ro
+      - ./authentik/media:/media:z
+      - ./authentik/custom-templates:/templates:ro,z
     depends_on:
       authentik-postgres:
         condition: service_healthy
@@ -237,8 +238,8 @@ services:
       KONG_HEADERS: "off"
       KONG_TRACING_INSTRUMENTATIONS: "off"
     volumes:
-      - ./generado/gateway/kong.yml:/kong/declarative/kong.yml:ro
-      - ./generado/gateway/render.sh:/kong/render.sh:ro
+      - ./generado/gateway/kong.yml:/kong/declarative/kong.yml:ro,Z
+      - ./generado/gateway/render.sh:/kong/render.sh:ro,Z
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 15s
@@ -268,7 +269,7 @@ services:
       OTEL_SERVICE_NAME: glamour-api
       MAIN_API_URL: https://api.${DOMINIO_BASE}/api/v1
     volumes:
-      - ../../uploads:/app/uploads
+      - ../../uploads:/app/uploads:z
     depends_on:
       redis:
         condition: service_healthy
@@ -303,7 +304,7 @@ services:
       # S2S hacia la API también por el gateway (REQUIRE_GATEWAY).
       MAIN_API_URL: http://glamour-kong:8000/api/v1
     volumes:
-      - ../../uploads:/app/uploads
+      - ../../uploads:/app/uploads:z
     depends_on:
       redis:
         condition: service_healthy
@@ -368,7 +369,7 @@ services:
     mem_limit: 64m
     volumes:
       # Mismo nginx del repo, pero reenviando el https que ve Caddy.
-      - ./generado/admin-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./generado/admin-nginx.conf:/etc/nginx/conf.d/default.conf:ro,Z
     depends_on:
       kong:
         condition: service_healthy
@@ -382,7 +383,7 @@ services:
     container_name: glamour-pos-frontend
     mem_limit: 64m
     volumes:
-      - ./generado/pos-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./generado/pos-nginx.conf:/etc/nginx/conf.d/default.conf:ro,Z
     depends_on:
       kong:
         condition: service_healthy

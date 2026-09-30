@@ -170,7 +170,27 @@ cargar_secretos() {
 }
 
 mongo_admin() {
-  mongosh --quiet "mongodb://mongoAdmin:${MONGO_ROOT_PASSWORD}@127.0.0.1:27017/admin?directConnection=true" "$@"
+  mongo_shell "mongodb://mongoAdmin:${MONGO_ROOT_PASSWORD}@127.0.0.1:27017/admin?directConnection=true" "$@"
+}
+
+mongo_en_contenedor() {
+  docker container inspect glamour-mongodb >/dev/null 2>&1
+}
+
+mongo_shell() {
+  if mongo_en_contenedor; then
+    docker exec glamour-mongodb mongosh --quiet "$@"
+  else
+    mongosh --quiet "$@"
+  fi
+}
+
+mongo_version() {
+  if mongo_en_contenedor; then
+    docker exec glamour-mongodb mongod --version
+  else
+    mongod --version
+  fi
 }
 
 # ── Pasos ──────────────────────────────────────────────────────────────────
@@ -200,8 +220,13 @@ paso_1() {
     sistema="Ubuntu $VERSION_ID"
   elif [[ "$ID" == ol && "$VERSION_ID" =~ ^9\.[0-9]+$ ]]; then
     sistema="Oracle Linux $VERSION_ID"
-    [[ "$(uname -m)" == x86_64 ]] || fallar "MongoDB Community en Oracle Linux requiere x86_64; arquitectura detectada: $(uname -m)"
-    [[ "$(uname -r)" != *uek* ]] || fallar "MongoDB Community no soporta UEK. Arranca Oracle Linux con RHCK (Red Hat Compatible Kernel) y vuelve a ejecutar el instalador"
+    if [[ "$(uname -m)" == aarch64 ]]; then
+      aviso "Oracle Linux ARM64: MongoDB se ejecutará en la imagen oficial mongo:8.0; MongoDB no certifica Oracle Linux ARM64 ni UEK"
+    elif [[ "$(uname -m)" == x86_64 ]]; then
+      [[ "$(uname -r)" != *uek* ]] || fallar "MongoDB Community en Oracle Linux x86_64 requiere RHCK; arranca con Red Hat Compatible Kernel y vuelve a ejecutar el instalador"
+    else
+      fallar "Oracle Linux requiere x86_64 o aarch64; arquitectura detectada: $(uname -m)"
+    fi
   else
     fallar "se espera Ubuntu 22.04/24.04 u Oracle Linux 9.x (es $PRETTY_NAME)"
   fi
@@ -387,6 +412,67 @@ paso_6() {
   # MongoDB 7.0 no publica paquetes para Ubuntu 24.04; Oracle Linux 9 usa RPM 8.0.
   [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] && serie="8.0"
   [[ "$ID" == ol ]] && serie="8.0"
+  local arquitectura; arquitectura=$(uname -m)
+  if [[ "$ID" == ol && "$arquitectura" == aarch64 ]]; then
+    local imagen_mongo=mongo:8.0 archivo_conf="$GENERADO/mongodb-arm64.conf" archivo_clave="$GENERADO/mongodb-arm64.key"
+    mkdir -p "$GENERADO"
+    docker pull "$imagen_mongo" >>"$LOG" 2>&1 || fallar "no se descargó la imagen oficial $imagen_mongo"
+    docker volume create glamour-mongodb-data >/dev/null || fallar "no se creó el volumen persistente de MongoDB"
+    if [[ ! -f "$archivo_clave" ]]; then
+      openssl rand -base64 756 > "$archivo_clave"
+      chmod 600 "$archivo_clave"
+    fi
+    cat > "$archivo_conf" <<'EOF'
+storage:
+  dbPath: /data/db
+  wiredTiger:
+    engineConfig:
+      cacheSizeGB: 0.4
+net:
+  port: 27017
+  bindIpAll: true
+replication:
+  replSetName: rs0
+security:
+  authorization: enabled
+  keyFile: /data/db/mongod.key
+EOF
+    chmod 644 "$archivo_conf"
+    if ! docker container inspect glamour-mongodb >/dev/null 2>&1; then
+      docker run --rm --user 0 \
+        --mount source=glamour-mongodb-data,target=/data/db \
+        --volume "$archivo_clave:/tmp/mongod.key:ro,Z" \
+        --entrypoint sh "$imagen_mongo" -c 'install -o mongodb -g mongodb -m 400 /tmp/mongod.key /data/db/mongod.key' \
+        >>"$LOG" 2>&1 || fallar "no se preparó la clave de réplica de MongoDB"
+      local ip_docker; ip_docker=$(ip -4 addr show docker0 | awk '/inet / {print $2}' | cut -d/ -f1)
+      [[ -n "$ip_docker" ]] || fallar "no hay interfaz docker0"
+      docker run -d --name glamour-mongodb --restart unless-stopped --memory 700m \
+        --log-opt max-size=10m --log-opt max-file=3 \
+        --publish 127.0.0.1:27017:27017 --publish "$ip_docker:27017:27017" \
+        --mount source=glamour-mongodb-data,target=/data/db \
+        --volume "$archivo_conf:/etc/mongod.conf:ro,Z" \
+        "$imagen_mongo" mongod --config /etc/mongod.conf >>"$LOG" 2>&1 \
+        || fallar "no arrancó el contenedor glamour-mongodb"
+    else
+      if [[ "$(docker inspect -f '{{.State.Running}}' glamour-mongodb 2>/dev/null)" != true ]]; then
+        docker start glamour-mongodb >>"$LOG" 2>&1 || fallar "no se inició el contenedor glamour-mongodb"
+      fi
+    fi
+    esperar "MongoDB ARM64 en contenedor" 36 mongo_shell --eval 'db.runCommand({ping:1})'
+    if ! mongo_admin --eval 'db.runCommand({ping:1})' >/dev/null 2>&1; then
+      mongo_shell --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]}) }' >>"$LOG" 2>&1
+      esperar "replica set rs0 primario" 24 mongo_shell --eval 'if (!db.hello().isWritablePrimary) quit(1)'
+      mongo_shell admin --eval "
+        if (!db.getUser('mongoAdmin')) db.createUser({user:'mongoAdmin', pwd:'${MONGO_ROOT_PASSWORD}', roles:['root']});
+        const g = db.getSiblingDB('glamour');
+        if (!g.getUser('glamour')) g.createUser({user:'glamour', pwd:'${MONGO_APP_PASSWORD}', roles:[{role:'readWrite', db:'glamour'}]});
+      " >>"$LOG" 2>&1 || fallar "no se crearon los usuarios de MongoDB"
+    fi
+    esperar "MongoDB ARM64 autenticado" 24 mongo_admin --eval 'if (!db.hello().isWritablePrimary) quit(1)'
+    ok "MongoDB $(mongo_version | awk 'NR==1 {print $3}') · imagen $imagen_mongo · volumen persistente · rs0 · auth"
+    info "base glamour: $(mongo_admin --eval 'db.getSiblingDB("glamour").getCollectionNames().length') colecciones"
+    return 0
+  fi
   local mongo_usuario=mongodb mongo_dbpath=/var/lib/mongodb mongo_keyfile=/etc/mongod.key
   if [[ "$ID" == ol ]]; then
     mongo_usuario=mongod
