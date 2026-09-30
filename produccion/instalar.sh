@@ -463,7 +463,7 @@ EOF
       mongo_shell --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]}) }' >>"$LOG" 2>&1
       esperar "replica set rs0 primario" 24 mongo_shell --eval 'if (!db.hello().isWritablePrimary) quit(1)'
       mongo_shell admin --eval "
-        if (!db.getUser('mongoAdmin')) db.createUser({user:'mongoAdmin', pwd:'${MONGO_ROOT_PASSWORD}', roles:['root']});
+        db.createUser({user:'mongoAdmin', pwd:'${MONGO_ROOT_PASSWORD}', roles:['root']});
       " >>"$LOG" 2>&1 || fallar "no se creó el usuario administrador de MongoDB"
     fi
     esperar "MongoDB ARM64 autenticado" 24 mongo_admin --eval 'if (!db.hello().isWritablePrimary) quit(1)'
@@ -554,7 +554,7 @@ EOF
     mongo_shell --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]}) }' >>"$LOG" 2>&1
     esperar "replica set rs0 primario" 24 mongo_shell --eval 'if (!db.hello().isWritablePrimary) quit(1)'
     mongo_shell admin --eval "
-      if (!db.getUser('mongoAdmin')) db.createUser({user:'mongoAdmin', pwd:'${MONGO_ROOT_PASSWORD}', roles:['root']});
+      db.createUser({user:'mongoAdmin', pwd:'${MONGO_ROOT_PASSWORD}', roles:['root']});
     " >>"$LOG" 2>&1 || fallar "no se creó el usuario administrador de MongoDB"
     escribir_mongod_conf 1
     systemctl restart mongod
