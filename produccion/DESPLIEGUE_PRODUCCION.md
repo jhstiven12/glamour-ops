@@ -4,7 +4,7 @@
 
 ## 1. Qué se instala
 
-Un servidor **Oracle Cloud Ampere A1 Flex (arm64, 1 OCPU, 6 GB RAM)** con toda la plataforma. Sin dominio propio (se usa `sslip.io`), sin pagos en línea y sin correo por ahora. La base de datos queda **vacía**, con un único usuario: el **admin base**.
+Cualquier servidor **Ubuntu 22.04 o 24.04, x86_64 o arm64, de 1 CPU y 6 GB de RAM o más**, con toda la plataforma. Sirven Oracle Cloud (Ampere A1, gratuito), AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo, Vultr o un servidor propio. Sin dominio propio (se usa `sslip.io`), sin pagos en línea y sin correo por ahora. La base de datos queda **vacía**, con un único usuario: el **admin base**.
 
 ```
 Internet ──► 80/443 ─► Caddy (HTTPS automático, Let's Encrypt)
@@ -38,21 +38,32 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
 
 ## 2. Antes de empezar (lo hace la persona dueña, no el agente)
 
-1. **Instancia en OCI:**
-   - Forma **VM.Standard.A1.Flex** con 1 OCPU y 6 GB.
-   - Imagen **Ubuntu 22.04** (recomendada; con 24.04 el script instala MongoDB 8.0 en vez de 7.0).
-   - Boot volume de **50 GB o más**.
-   - IP pública asignada.
-2. **Security List (o NSG) de la subred:** reglas de ingreso para **TCP 80** y **TCP 443** desde `0.0.0.0/0`, además de SSH 22. El script abre el firewall *dentro* de la instancia, pero no puede tocar esta regla de la consola.
-3. **Acceso SSH** para el agente, con un usuario con sudo (en las imágenes de Oracle es `ubuntu`).
+1. **Servidor** en el proveedor que se prefiera:
+   - **Ubuntu 22.04** (recomendado; con 24.04 el script instala MongoDB 8.0 en vez de 7.0).
+   - **x86_64 o arm64**, desde **1 CPU**.
+   - **6 GB de RAM** recomendados. Con 4 GB funciona, pero ajustado; con menos, el script se detiene.
+   - Disco de **50 GB** o más (mínimo 20 GB libres).
+   - IP pública fija.
+2. **Firewall del proveedor**, si tiene uno en su panel: permitir **TCP 80** y **TCP 443** desde cualquier origen, además de SSH 22. El script abre el firewall *dentro* del servidor (`ufw` o `iptables`), pero no puede tocar el del panel.
+
+   | Proveedor | Dónde se abre |
+   |---|---|
+   | Oracle Cloud | Security List (o NSG) de la subred: reglas de ingreso 80 y 443 |
+   | AWS (EC2/Lightsail) | Security Group de la instancia (en Lightsail: pestaña *Networking*) |
+   | Google Cloud | Casillas *Permitir tráfico HTTP/HTTPS* de la VM, o una regla de firewall de VPC |
+   | Azure | Network Security Group de la VM |
+   | DigitalOcean / Hetzner / Vultr | Solo si se creó un *Cloud Firewall*; si no, nada |
+   | Contabo / servidor propio | Normalmente nada; si hay router o NAT, reenviar 80 y 443 al servidor |
+
+3. **Acceso SSH** para el agente, con un usuario con sudo: `ubuntu` en Oracle, AWS y la mayoría; `root` en DigitalOcean y Hetzner.
 4. **Token de GitHub de solo lectura** (*fine-grained*, permiso *Contents: Read*) para los repos privados `glamour-api`, `glamour-storefront`, `glamour-admin`, `glamour-pos` y `glamour-ops`.
-5. **Datos del admin base:** correo real y, opcionalmente, nombre y usuario.
+5. **Datos del admin base:** correo real y, opcionalmente, nombre y usuario. La IP pública se detecta sola si se deja vacía en `datos.env`.
 
 ### Versión a instalar
 
-El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La 1.0 está etiquetada **`v1.0.0-stable`** en los cinco repos (`glamour-api`, `glamour-storefront`, `glamour-admin`, `glamour-pos` y `glamour-ops`), y `.env.prod.example` ya apunta a esa etiqueta.
+El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. Las aplicaciones de la 1.0 están etiquetadas **`v1.0.0-stable`** (`glamour-api`, `glamour-storefront`, `glamour-admin` y `glamour-pos`), y `.env.prod.example` ya apunta a esa etiqueta.
 
-- Para instalar ops en la misma versión: `git -C ops checkout v1.0.0-stable` después de clonarlo (§3).
+- `glamour-ops`, donde vive este instalador, va en **`v1.0.1-stable`**, la versión que funciona en cualquier proveedor. Se usa con `git -C ops checkout v1.0.1-stable` después de clonarlo (§3).
 - Si más adelante se quiere desplegar otra versión, basta cambiar las `REF_*` de `datos.env`.
 - La API necesita los interruptores `PAGOS_ONLINE`/`CORREO`, incluidos desde `v1.0.0-stable`. Sin ellos no arranca en producción, porque exige Wompi y SMTP.
 
@@ -65,7 +76,7 @@ cd /opt/glamour
 export GITHUB_TOKEN=<token de solo lectura>          # no se guarda en disco
 git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/jhstiven12/glamour-ops.git" ops
 git -C ops remote set-url origin https://github.com/jhstiven12/glamour-ops.git
-git -C ops checkout -q v1.0.0-stable      # misma versión que el resto
+git -C ops checkout -q v1.0.1-stable      # instalador para cualquier proveedor
 
 cd ops/produccion
 cp .env.prod.example datos.env
@@ -75,11 +86,11 @@ sudo -E ./instalar.sh --lista     # ver los 14 pasos
 sudo -E ./instalar.sh             # -E conserva GITHUB_TOKEN para el paso 5
 ```
 
-La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la compilación del paso 11 en 1 OCPU. El progreso detallado queda en `/var/log/glamour-instalacion.log`. Si un paso falla, el script dice cuál es; tras corregir la causa, se retoma con `sudo -E ./instalar.sh --desde N`. Todos los pasos se pueden repetir sin romper nada: no duplican usuarios ni cambian contraseñas.
+La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la compilación del paso 11 con 1 CPU; con 2 o más CPU tarda menos. El progreso detallado queda en `/var/log/glamour-instalacion.log`. Si un paso falla, el script dice cuál es; tras corregir la causa, se retoma con `sudo -E ./instalar.sh --desde N`. Todos los pasos se pueden repetir sin romper nada: no duplican usuarios ni cambian contraseñas.
 
 | Paso | Qué hace | Qué verificar |
 |---|---|---|
-| 1 | Requisitos (Ubuntu, arm64, RAM, disco) y lectura de `datos.env` | Imprime el dominio base |
+| 1 | Requisitos (Ubuntu, arquitectura, RAM, disco), proveedor detectado, IP pública y lectura de `datos.env` | Imprime el dominio base |
 | 2 | Paquetes base, swap de 3 GB, `swappiness`, zona `America/Bogota`, parches automáticos | `swapon --show` |
 | 3 | iptables de la instancia: abre 80/443 y 27017 solo desde Docker, y lo persiste | `sudo iptables -L INPUT -n --line-numbers` (las reglas ACCEPT deben quedar **antes** del REJECT) |
 | 4 | Docker Engine y Compose v2, con rotación de logs | `docker compose version` |
@@ -154,7 +165,7 @@ cat /root/glamour-credenciales.txt      # credenciales (solo root)
 
 - **Diario a las 03:00** en `/var/backups/glamour/<fecha>/`, con retención de 7 días. Log en `/var/log/glamour-respaldo.log`.
 - **Contenido:** `mongo-glamour.archive.gz`, `authentik.pgdump`, `uploads.tar.gz`, `secretos.tar.gz` y `SHA256SUMS`.
-- **Fuera del servidor (recomendado):** instalar `oci-cli`, crear un bucket y añadir `OCI_BUCKET=<nombre>` a la línea de `/etc/cron.d/glamour-respaldo`. El Object Storage de Oracle tiene 10 GB gratis.
+- **Fuera del servidor (recomendado):** `sudo apt install rclone`, configurar el destino con `sudo rclone config` y añadir `GLAMOUR_RCLONE_DESTINO=<remoto>:<bucket>/glamour` a la línea de `/etc/cron.d/glamour-respaldo`. Sirve cualquier almacenamiento compatible: S3 de AWS, Google Cloud Storage, Azure Blob, Backblaze B2, Object Storage de Oracle (10 GB gratis), Google Drive…
 
 **Restaurar** (en este servidor o uno nuevo ya instalado con `instalar.sh`):
 
@@ -177,7 +188,7 @@ Los secretos de `secretos.tar.gz` solo se usan en un servidor **nuevo**: van ant
 
 | Síntoma | Causa y solución |
 |---|---|
-| Paso 10 no obtiene el certificado | Casi siempre falta la regla 80/443 en la **Security List de OCI** (§2). Comprobar desde fuera: `curl -v http://tienda.<dominio>`. Mientras tanto: `docker logs glamour-caddy`. |
+| Paso 10 no obtiene el certificado | Casi siempre falta abrir 80/443 en el **firewall del proveedor** (§2). Comprobar desde fuera: `curl -v http://tienda.<dominio>`. Mientras tanto: `docker logs glamour-caddy`. |
 | Let's Encrypt responde *rate limit* en sslip.io | El dominio `sslip.io` es compartido y a veces alcanza el límite semanal. Esperar y reintentar el paso 10, o usar un dominio propio (§10). |
 | Paso 11 falla compilando `storefront` (killed / exit 137) | Falta memoria. Subir el swap a 6 GB (`swapoff /swapfile; fallocate -l 6G /swapfile; mkswap /swapfile; swapon /swapfile`) y `--desde 11`. |
 | El panel dice "Token inválido" o Kong responde 401 a todo | Las claves de Authentik no están en Kong. Correr `sudo systemctl start glamour-sync-jwks.service` y revisar `journalctl -u glamour-sync-jwks`. |
@@ -214,11 +225,13 @@ Para activar pagos o correo cuando estén listos, agregar las llaves reales de W
 - `generar_kong.py` produce YAML válido, sin restos de desarrollo.
 - `docker compose config` y `caddy validate` sin errores; `bash -n` y `shellcheck` limpios.
 - Pruebas de `glamour-go/internal/config`.
+- Paso 1 en Ubuntu 22.04 x86_64: detecta la IP pública y el proveedor, y arma el dominio `sslip.io`.
+- Paso 3 en Ubuntu 22.04 en tres escenarios: `iptables` con el `REJECT` de Oracle (inserta antes y persiste), `ufw` activo (usa `ufw` sin desinstalarlo) y repetición sin duplicar reglas.
 
 **No probado:**
-- La corrida completa de `instalar.sh` en una instancia Ampere real (arm64, 1 OCPU).
+- La corrida completa de `instalar.sh` en un servidor real, en cualquier proveedor.
 - La emisión real de certificados en sslip.io.
-- Los tiempos de compilación en ARM.
+- Los tiempos de compilación con 1 CPU (en ARM o x86).
 - El login OIDC de punta a punta con los dominios públicos.
 
 Si algo de esto falla, el paso lo reporta y se retoma con `--desde`.

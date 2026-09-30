@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — instalación de PRODUCCIÓN en Oracle Cloud Ampere A1
-#  (Ubuntu 22.04/24.04 arm64, 1 OCPU, 6 GB). Guía: DESPLIEGUE_PRODUCCION.md
+#  GLAMOUR — instalación de PRODUCCIÓN en cualquier servidor Ubuntu 22.04/24.04
+#  (x86_64 o arm64; pensado para servidores pequeños desde 1 CPU y 6 GB: Oracle
+#  Ampere A1, AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo…).
+#  Guía: DESPLIEGUE_PRODUCCION.md
 #
 #    sudo ./instalar.sh                 # todo, del paso 1 al 14
 #    sudo ./instalar.sh --desde 9       # retomar en un paso
@@ -96,7 +98,13 @@ cargar_datos() {
     printf -v "$clave" '%s' "$valor"
     export "${clave?}"
   done < <(grep -vE '^\s*(#|$)' "$DATOS")
-  [[ -n "${IP_PUBLICA:-}" ]] || fallar "IP_PUBLICA vacío en datos.env"
+  if [[ -z "${IP_PUBLICA:-}" ]]; then
+    # Vacía en datos.env: se pregunta a internet (sirve también detrás de NAT,
+    # como en AWS o Google Cloud, donde la interfaz solo tiene la IP privada).
+    IP_PUBLICA="$(curl -4 -fsS --max-time 10 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 10 https://ifconfig.me 2>/dev/null || true)"
+    [[ -n "$IP_PUBLICA" ]] || fallar "no se pudo detectar la IP pública: escríbela en IP_PUBLICA (datos.env)"
+    export IP_PUBLICA
+  fi
   [[ "$IP_PUBLICA" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fallar "IP_PUBLICA no parece una IPv4: $IP_PUBLICA"
   [[ -n "${ADMIN_EMAIL:-}" && "$ADMIN_EMAIL" == *@*.* ]] || fallar "ADMIN_EMAIL vacío o inválido en datos.env"
   [[ -n "${CORREO_LETSENCRYPT:-}" ]] || CORREO_LETSENCRYPT="$ADMIN_EMAIL"
@@ -111,6 +119,34 @@ cargar_datos() {
   URL_API="https://api.$DOMINIO_BASE"
 }
 
+# Proveedor de nube, solo para dar el aviso correcto sobre su firewall.
+detectar_proveedor() {
+  local dmi
+  dmi="$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/chassis_asset_tag /sys/class/dmi/id/bios_vendor /sys/class/dmi/id/product_name 2>/dev/null | tr '\n' ' ')"
+  case "$dmi" in
+    *OracleCloud*|*Oracle*) echo oracle ;;
+    *Amazon*|*EC2*)         echo aws ;;
+    *Google*)               echo gcp ;;
+    *Microsoft*)            echo azure ;;
+    *DigitalOcean*)         echo digitalocean ;;
+    *Hetzner*)              echo hetzner ;;
+    *Vultr*)                echo vultr ;;
+    *)                      echo otro ;;
+  esac
+}
+
+aviso_firewall_proveedor() {
+  case "$(detectar_proveedor)" in
+    oracle)       aviso "Oracle Cloud: la Security List (o NSG) de la subred debe permitir TCP 80 y 443 desde 0.0.0.0/0" ;;
+    aws)          aviso "AWS: el Security Group de la instancia debe permitir TCP 80 y 443 desde 0.0.0.0/0" ;;
+    gcp)          aviso "Google Cloud: marca «Permitir tráfico HTTP/HTTPS» en la VM o crea una regla de firewall para TCP 80 y 443" ;;
+    azure)        aviso "Azure: el Network Security Group debe permitir TCP 80 y 443 desde Internet" ;;
+    digitalocean) aviso "DigitalOcean: si usas Cloud Firewall, debe permitir TCP 80 y 443" ;;
+    hetzner)      aviso "Hetzner: si usas Firewall de Hetzner Cloud, debe permitir TCP 80 y 443" ;;
+    *)            aviso "si tu proveedor tiene un firewall en su panel, debe permitir TCP 80 y 443 desde internet" ;;
+  esac
+}
+
 # Los valores públicos que docker compose interpola van también en .env.
 sincronizar_publicos() {
   local clave
@@ -118,6 +154,10 @@ sincronizar_publicos() {
     poner_var "$SECRETOS" "$clave" "${!clave:-}"
   done
   poner_var "$SECRETOS" AUTHENTIK_TAG "${AUTHENTIK_TAG:-2025.10}"
+  # Hilos para Go y Kong: los del servidor, con techo de 2 (la memoria manda).
+  local cpus; cpus=$(nproc 2>/dev/null || echo 1)
+  (( cpus > 2 )) && cpus=2
+  poner_var "$SECRETOS" GLAMOUR_CPUS "$cpus"
 }
 
 cargar_secretos() {
@@ -138,7 +178,7 @@ mongo_admin() {
 PASOS=(
   "Requisitos del servidor"
   "Sistema: swap, zona horaria, parches automáticos"
-  "Firewall de la instancia (iptables de Oracle)"
+  "Firewall del servidor (ufw o iptables)"
   "Docker Engine y Compose"
   "Código: repos en la versión elegida"
   "MongoDB nativo con replica set y autenticación"
@@ -157,13 +197,14 @@ paso_1() {
   # shellcheck source=/dev/null
   . /etc/os-release
   [[ "$ID" == ubuntu && "$VERSION_ID" =~ ^(22\.04|24\.04)$ ]] || fallar "se espera Ubuntu 22.04 o 24.04 (es $PRETTY_NAME)"
-  [[ "$(uname -m)" == aarch64 ]] || aviso "arquitectura $(uname -m): el plan está pensado para arm64 (Ampere)"
+  [[ "$(uname -m)" =~ ^(x86_64|aarch64)$ ]] || fallar "arquitectura $(uname -m) no soportada (x86_64 o aarch64)"
   local ram_mb; ram_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-  (( ram_mb >= 5000 )) || fallar "RAM ${ram_mb} MB: se necesitan al menos 5 GB"
+  (( ram_mb >= 3800 )) || fallar "RAM ${ram_mb} MB: se necesitan al menos 4 GB (recomendado 6 GB)"
+  (( ram_mb >= 5800 )) || aviso "RAM ${ram_mb} MB: funciona, pero ajustado; el swap hará de colchón (recomendado 6 GB)"
   local disco_gb; disco_gb=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
   (( disco_gb >= 20 )) || fallar "disco libre ${disco_gb} GB: se necesitan al menos 20 GB"
   cargar_datos
-  ok "Ubuntu $VERSION_ID $(uname -m) · RAM ${ram_mb} MB · disco libre ${disco_gb} GB"
+  ok "Ubuntu $VERSION_ID $(uname -m) · $(nproc) CPU · RAM ${ram_mb} MB · disco libre ${disco_gb} GB · proveedor: $(detectar_proveedor)"
   ok "dominio base: $DOMINIO_BASE"
   if ! getent hosts "auth.$DOMINIO_BASE" | grep -q "$IP_PUBLICA"; then
     aviso "auth.$DOMINIO_BASE no resuelve aún a $IP_PUBLICA (con dominio propio, revisa los registros A)"
@@ -174,9 +215,14 @@ paso_2() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq >>"$LOG" 2>&1 || fallar "apt-get update"
   apt-get install -y -qq git curl jq python3 openssl ca-certificates gnupg \
-    iptables-persistent unattended-upgrades chrony >>"$LOG" 2>&1 || fallar "no se instalaron los paquetes base"
-  if ! swapon --show | grep -q /swapfile; then
-    fallocate -l 3G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile || fallar "no se pudo crear el swap"
+    unattended-upgrades chrony >>"$LOG" 2>&1 || fallar "no se instalaron los paquetes base"
+  local swap_mb ram_mb tam
+  swap_mb=$(free -m | awk '/^Swap:/ {print $2}')
+  ram_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+  # Con poca RAM más colchón; si el proveedor ya trae swap suficiente, se usa ese.
+  tam=3G; (( ram_mb >= 8000 )) && tam=2G
+  if (( swap_mb < 1900 )) && ! swapon --show | grep -q /swapfile; then
+    fallocate -l "$tam" /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile || fallar "no se pudo crear el swap"
     grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
   fi
   cat > /etc/sysctl.d/90-glamour.conf <<'EOF'
@@ -193,25 +239,47 @@ EOF
 }
 
 paso_3() {
-  # Las imágenes de Oracle traen en INPUT un REJECT después de SSH. Se abren
-  # 80/443 al mundo y 27017 solo a las redes de Docker (backends → mongod).
-  local regla posicion
-  for regla in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 443" "-s 172.16.0.0/12 -p tcp --dport 27017"; do
-    # shellcheck disable=SC2086
-    iptables -C INPUT $regla -m conntrack --ctstate NEW -j ACCEPT 2>/dev/null && continue
-    # Justo antes del primer REJECT; si no hay, al final (la política ya acepta).
-    posicion=$(iptables -L INPUT --line-numbers -n | awk '$2 == "REJECT" {print $1; exit}')
-    if [[ -n "$posicion" ]]; then
-      # shellcheck disable=SC2086
-      iptables -I INPUT "$posicion" $regla -m conntrack --ctstate NEW -j ACCEPT || fallar "iptables: $regla"
+  # 80/443 al mundo y 27017 solo desde las redes de Docker (backends → mongod).
+  # Los puertos publicados por Docker no pasan por INPUT, pero el tráfico de
+  # los contenedores hacia mongod en el host sí.
+  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+    ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && ufw allow 443/udp >/dev/null \
+      && ufw allow from 172.16.0.0/12 to any port 27017 proto tcp >/dev/null || fallar "ufw: no se agregaron las reglas"
+    ok "ufw: abiertos 80/tcp, 443/tcp+udp; 27017 solo desde Docker"
+  else
+    local politica rechazo regla agregadas=0
+    politica=$(iptables -S INPUT | awk '$1 == "-P" {print $3}')
+    rechazo=$(iptables -L INPUT --line-numbers -n | awk '$2 == "REJECT" || $2 == "DROP" {print $1; exit}')
+    if [[ "$politica" == ACCEPT && -z "$rechazo" ]]; then
+      ok "iptables sin bloqueos en INPUT: nada que abrir"
     else
-      # shellcheck disable=SC2086
-      iptables -A INPUT $regla -m conntrack --ctstate NEW -j ACCEPT || fallar "iptables: $regla"
+      # Imágenes como las de Oracle traen un REJECT tras SSH: se abre antes.
+      for regla in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 443" "-s 172.16.0.0/12 -p tcp --dport 27017"; do
+        # shellcheck disable=SC2086
+        iptables -C INPUT $regla -m conntrack --ctstate NEW -j ACCEPT >/dev/null 2>&1 && continue
+        rechazo=$(iptables -L INPUT --line-numbers -n | awk '$2 == "REJECT" || $2 == "DROP" {print $1; exit}')
+        if [[ -n "$rechazo" ]]; then
+          # shellcheck disable=SC2086
+          iptables -I INPUT "$rechazo" $regla -m conntrack --ctstate NEW -j ACCEPT || fallar "iptables: $regla"
+        else
+          # shellcheck disable=SC2086
+          iptables -A INPUT $regla -m conntrack --ctstate NEW -j ACCEPT || fallar "iptables: $regla"
+        fi
+        agregadas=$((agregadas + 1))
+      done
+      if (( agregadas > 0 )); then
+        # Persistir solo si no hay ufw instalado: iptables-persistent lo desinstala.
+        if ! command -v ufw >/dev/null 2>&1; then
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables-persistent >>"$LOG" 2>&1 || fallar "no se instaló iptables-persistent"
+          netfilter-persistent save >>"$LOG" 2>&1 || fallar "no se guardaron las reglas"
+        else
+          aviso "ufw instalado pero inactivo: las reglas de iptables no sobreviven un reinicio; activa ufw o repite este paso tras reiniciar"
+        fi
+      fi
+      ok "iptables: abiertos 80/tcp, 443/tcp+udp; 27017 solo desde Docker"
     fi
-  done
-  netfilter-persistent save >>"$LOG" 2>&1 || fallar "no se guardaron las reglas"
-  ok "abiertos 80/tcp, 443/tcp+udp; 27017 solo desde Docker"
-  aviso "en la consola de OCI la Security List de la subred también debe permitir 80 y 443 (TCP) desde 0.0.0.0/0"
+  fi
+  aviso_firewall_proveedor
 }
 
 paso_4() {
@@ -441,7 +509,7 @@ paso_8() {
   escribir_go_env
   chown -R 1000:1000 "$AQUI/authentik/media" 2>/dev/null || true
   "${COMPOSE[@]}" up -d redis authentik-postgres authentik-server authentik-worker >>"$LOG" 2>&1 || fallar "no arrancó Authentik"
-  info "primer arranque de Authentik: migra la base (2 a 5 min en 1 OCPU)…"
+  info "primer arranque de Authentik: migra la base (2 a 5 min con 1 CPU)…"
   esperar "Authentik listo" 90 sano glamour-authentik-server
 }
 
@@ -493,7 +561,7 @@ cuentas_de_servicio() {
 paso_10() {
   cargar_datos; cargar_secretos
   "${COMPOSE[@]}" up -d caddy >>"$LOG" 2>&1 || fallar "no arrancó Caddy"
-  info "Let's Encrypt emite los certificados (necesita 80/443 abiertos en OCI)…"
+  info "Let's Encrypt emite los certificados (necesita 80/443 abiertos también en el firewall del proveedor)…"
   esperar "HTTPS válido en $URL_AUTH" 36 curl -fsS -o /dev/null "$URL_AUTH/-/health/live/"
 }
 
@@ -512,7 +580,7 @@ paso_11() {
   sed 's/X-Forwarded-Proto \$scheme/X-Forwarded-Proto $http_x_forwarded_proto/' "$RAIZ/pos-frontend/nginx.conf" > "$GENERADO/pos-nginx.conf"
 
   escribir_go_env
-  info "compilando imágenes una por una (20 a 30 min en 1 OCPU; progreso en $LOG)…"
+  info "compilando imágenes una por una (20 a 30 min con 1 CPU; progreso en $LOG)…"
   local servicio
   for servicio in glamour-api admin-panel pos-frontend storefront; do
     COMPOSE_PARALLEL_LIMIT=1 "${COMPOSE[@]}" build "$servicio" >>"$LOG" 2>&1 || fallar "falló la compilación de $servicio (¿memoria? mira el final de $LOG)"

@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — PRODUCCIÓN (Oracle Ampere A1: arm64, 1 OCPU, 6 GB)
+#  GLAMOUR — PRODUCCIÓN (cualquier servidor Ubuntu x86_64/arm64, desde 1 CPU y 6 GB)
 #
 #  Lo levanta ops/produccion/instalar.sh. A mano, siempre desde esta carpeta:
 #    docker compose --env-file .env -f docker-compose.prod.yml up -d
@@ -56,9 +56,10 @@ x-backend-env: &backend-env
   WOMPI_CHECKOUT_URL: ""
   MERCADOPAGO_ACCESS_TOKEN: ""
   SMTP_HOST: ""
-  # 1 OCPU: un solo hilo de scheduler y techo de heap por debajo del límite
-  # del contenedor, para que el GC trabaje antes de que llegue el OOM killer.
-  GOMAXPROCS: "1"
+  # Hilos según las CPU del servidor (instalar.sh pone GLAMOUR_CPUS, máx. 2) y
+  # techo de heap por debajo del límite del contenedor, para que el GC trabaje
+  # antes de que llegue el OOM killer.
+  GOMAXPROCS: "${GLAMOUR_CPUS:-1}"
   GOMEMLIMIT: 200MiB
   ASYNQ_CONCURRENCY: "2"
 
@@ -174,7 +175,8 @@ services:
       AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
       AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
       AUTHENTIK_LOG_LEVEL: warning
-      # 1 OCPU: un solo proceso web y un worker con poca concurrencia.
+      # Un solo proceso web y un worker con poca concurrencia: lo que limita
+      # en un servidor pequeño es la memoria, no la CPU.
       AUTHENTIK_WEB__WORKERS: "1"
       AUTHENTIK_WEB__THREADS: "2"
       AUTHENTIK_WORKER__PROCESSES: "1"
@@ -230,7 +232,7 @@ services:
       KONG_TRUSTED_IPS: "172.16.0.0/12,10.0.0.0/8"
       KONG_REAL_IP_HEADER: X-Forwarded-For
       KONG_REAL_IP_RECURSIVE: "on"
-      KONG_NGINX_WORKER_PROCESSES: "1"
+      KONG_NGINX_WORKER_PROCESSES: "${GLAMOUR_CPUS:-1}"
       KONG_MEM_CACHE_SIZE: 64m
       KONG_HEADERS: "off"
       KONG_TRACING_INSTRUMENTATIONS: "off"

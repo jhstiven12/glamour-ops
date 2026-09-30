@@ -141,5 +141,5 @@ go run ./cmd/seed-data
 
 ## 🚀 Producción
 
-Despliegue en Oracle Cloud (Ampere A1, arm64): `ops/produccion/instalar.sh`. Guía y traspaso para el agente instalador en `ops/produccion/DESPLIEGUE_PRODUCCION.md`. En producción nunca se corre `seed-data` ni datos de demo.
+Despliegue en cualquier servidor Ubuntu 22.04/24.04 (x86_64 o arm64; Oracle, AWS, Google Cloud, Azure, DigitalOcean, Hetzner…): `ops/produccion/instalar.sh`. Guía y traspaso para el agente instalador en `ops/produccion/DESPLIEGUE_PRODUCCION.md`. En producción nunca se corre `seed-data` ni datos de demo.
 

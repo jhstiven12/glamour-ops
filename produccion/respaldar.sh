@@ -9,8 +9,9 @@
 #    secretos           → copia de ops/produccion/.env y glamour-go/.env
 #
 #  Guarda en /var/backups/glamour/<fecha>/ y conserva 7 días. Opcional: con
-#  OCI_BUCKET definido (y oci-cli configurado) sube cada respaldo al Object
-#  Storage de Oracle (10 GB gratis). Restaurar: DESPLIEGUE_PRODUCCION.md §8.
+#  GLAMOUR_RCLONE_DESTINO (p. ej. "s3:mi-bucket/glamour") copia cada respaldo
+#  fuera del servidor con rclone: S3, Google Cloud Storage, Azure, Backblaze,
+#  Object Storage de Oracle, Google Drive… Restaurar: DESPLIEGUE_PRODUCCION.md §8.
 # ═══════════════════════════════════════════════════════════════════════════
 set -uo pipefail
 
@@ -54,13 +55,13 @@ tar -C "$RAIZ" -czf "$DESTINO/secretos.tar.gz" ops/produccion/.env glamour-go/.e
 sha256sum "$DESTINO"/* > "$DESTINO/SHA256SUMS"
 log "listo: $DESTINO ($(du -sh "$DESTINO" | cut -f1))"
 
-if [[ -n "${OCI_BUCKET:-}" ]]; then
-  if command -v oci >/dev/null 2>&1; then
-    log "subiendo a Object Storage ($OCI_BUCKET)…"
-    oci os object bulk-upload --bucket-name "$OCI_BUCKET" --src-dir "$DESTINO" --object-prefix "glamour/$FECHA/" \
-      --no-overwrite >/dev/null || log "AVISO: no se pudo subir a Object Storage"
+if [[ -n "${GLAMOUR_RCLONE_DESTINO:-}" ]]; then
+  if command -v rclone >/dev/null 2>&1; then
+    log "copiando fuera del servidor ($GLAMOUR_RCLONE_DESTINO)…"
+    rclone copy --immutable "$DESTINO" "${GLAMOUR_RCLONE_DESTINO%/}/$FECHA" \
+      || log "AVISO: no se pudo copiar a $GLAMOUR_RCLONE_DESTINO"
   else
-    log "AVISO: OCI_BUCKET definido pero falta oci-cli"
+    log "AVISO: GLAMOUR_RCLONE_DESTINO definido pero falta rclone (apt install rclone; rclone config)"
   fi
 fi
 
