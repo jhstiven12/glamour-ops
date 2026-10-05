@@ -282,7 +282,9 @@ def reversar(db, apply):
         nota = {
             'type': 'nota_contabilidad', 'consecutive': siguiente(db, 'nota_contabilidad'),
             'description': f"Reversión comprobante #{v['consecutive']}: retiro de datos de prueba",
-            'date': ahora,
+            # Misma fecha del original: con la de hoy, el mes en curso cargaba
+            # −65M de ventas y −13M de gastos que nunca ocurrieron en él.
+            'date': v['date'],
             'lines': [{'account': l['account'], 'debit': l['credit'], 'credit': l['debit'], 'description': l.get('description', '')} for l in v['lines']],
             'status': 'active', 'reversedVoucherId': v['_id'], 'createdAt': ahora, 'updatedAt': ahora,
         }
