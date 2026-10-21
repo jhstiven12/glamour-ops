@@ -295,7 +295,11 @@ prov_admin, c = make_provider(
     ],
     api_scope_pks + interactivo_pks,
     access_validity="minutes=10",
-    refresh_validity="hours=10",   # una jornada del admin
+    # Con «guardar el inicio de sesión» el panel queda iniciado como una app:
+    # el refresh se rota en cada uso, así que la sesión sigue mientras se use
+    # al menos una vez cada 30 días. Sin guardarla vive en sessionStorage y se
+    # va al cerrar el navegador; cerrar sesión revoca el refresh.
+    refresh_validity="days=30",
 )
 print(f"  glamour-admin-panel = {prov_admin['pk']} ({'created' if c else 'updated'})")
 
