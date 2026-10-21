@@ -18,6 +18,11 @@ PID_DIR="${NATIVE_RUNTIME_DIR:-${PROJECT_DIR}/logs/native}"
 LOG_DIR="${PID_DIR}"
 ENV_FILE="${GO_DIR}/.env"
 MONGO_SERVICE="${MONGO_SERVICE:-mongod}"
+# Authentik (IdP OIDC) no tiene instalación nativa razonable: corre con el
+# compose de auth-poc/ (postgres + redis + server + worker). AUTHENTIK=0 lo salta.
+AUTHENTIK="${AUTHENTIK:-1}"
+AUTHENTIK_DIR="${PROJECT_DIR}/auth-poc"
+AUTHENTIK_URL_SALUD="http://127.0.0.1:9000/-/health/ready/"
 
 mkdir -p "$PID_DIR"
 
@@ -168,6 +173,27 @@ prepare_infra() {
   fi
 }
 
+authentik_compose() {
+  docker compose --project-directory "$AUTHENTIK_DIR" -f "$AUTHENTIK_DIR/docker-compose.yml" "$@"
+}
+
+preparar_authentik() {
+  [[ "$AUTHENTIK" == "1" ]] || { log "Authentik omitido (AUTHENTIK=0)"; return 0; }
+  if curl -fsS --max-time 3 "$AUTHENTIK_URL_SALUD" >/dev/null 2>&1; then return 0; fi
+  require_cmd docker || { fail "Authentik necesita Docker (o AUTHENTIK=0 para omitirlo)"; return 1; }
+  [[ -f "$AUTHENTIK_DIR/.env" ]] || { fail "Falta $AUTHENTIK_DIR/.env (copia .env.example y genera PG_PASS y AUTHENTIK_SECRET_KEY)"; return 1; }
+  log "iniciando Authentik (docker compose en auth-poc)"
+  authentik_compose up -d >>"$(log_file authentik)" 2>&1 || { fail "docker compose de Authentik falló; revisa $(log_file authentik)"; return 1; }
+  # El primer arranque migra la base y tarda bastante más que el resto.
+  local limite=$((SECONDS + ${AUTHENTIK_TIMEOUT:-240}))
+  while (( SECONDS < limite )); do
+    curl -fsS --max-time 3 "$AUTHENTIK_URL_SALUD" >/dev/null 2>&1 && { log "Authentik listo en :9000"; return 0; }
+    sleep 2
+  done
+  fail "Authentik no respondió a tiempo; revisa: docker logs authpoc-server"
+  return 1
+}
+
 verificar_puertos() {
   local nombre puerto
   local -A puertos=([api]=6010 [pos]=6001 [wompi-mock]=3101 [mercadopago-mock]=3102 [storefront]=3000 [admin]=3001 [pos-frontend]=3002)
@@ -274,12 +300,13 @@ start_all() {
   verificar_puertos || return 1
   native_env || return 1
   prepare_infra || return 1
+  preparar_authentik || return 1
   sincronizar_catalogo || return 1
 
   local servicio
   for servicio in "${SERVICIOS[@]}"; do lanzar_servicio "$servicio" || return 1; done
 
-  log "stack nativo listo: tienda :3000, admin :3001, POS :3002, API :6010, mock MP :3102"
+  log "stack nativo listo: tienda :3000, admin :3001, POS :3002, API :6010, mock MP :3102, Authentik :9000"
   [[ "$GO_RECARGA" == "1" ]] && log "api y pos se recargan solos al guardar cambios en glamour-go (GO_RECARGA=0 lo apaga)"
   return 0
 }
@@ -334,11 +361,15 @@ restart_one() {
 
 stop_all() {
   for name in pos-frontend admin storefront pos api mercadopago-mock wompi-mock meilisearch; do stop_one "$name"; done
-  log "MongoDB y Redis nativos permanecen activos; usa native.sh stop-infra para detenerlos"
+  log "MongoDB, Redis y Authentik permanecen activos; usa native.sh stop-infra para detenerlos"
 }
 
 stop_infra() {
   stop_one meilisearch
+  if command -v docker >/dev/null 2>&1 && [[ -f "$AUTHENTIK_DIR/docker-compose.yml" ]]; then
+    log "deteniendo Authentik"
+    authentik_compose stop >>"$(log_file authentik)" 2>&1 || true
+  fi
   cliente_redis shutdown nosave >/dev/null 2>&1 || true
   sudo_run systemctl stop "$MONGO_SERVICE"
 }
@@ -349,6 +380,11 @@ status_all() {
   done
   printf '%-18s %s\n' mongo "$(systemctl is-active "$MONGO_SERVICE" 2>/dev/null || echo stopped)"
   printf '%-18s %s\n' redis "$(cliente_redis ping 2>/dev/null || echo stopped)"
+  if curl -fsS --max-time 3 "$AUTHENTIK_URL_SALUD" >/dev/null 2>&1; then
+    printf '%-18s running\n' authentik
+  else
+    printf '%-18s stopped\n' authentik
+  fi
 }
 
 main() {
@@ -356,14 +392,18 @@ case "${1:-start}" in
   start) start_all ;;
   stop) stop_all ;;
   restart)
-    if [[ -n "${2:-}" ]]; then restart_one "$2"; else stop_all; start_all; fi ;;
+    if [[ "${2:-}" == "authentik" ]]; then
+      authentik_compose restart >>"$(log_file authentik)" 2>&1 && preparar_authentik
+    elif [[ -n "${2:-}" ]]; then restart_one "$2"; else stop_all; start_all; fi ;;
   __vigilar-go)
     shift; native_env || exit 1; vigilar_go "$@" ;;
   stop-infra) stop_infra ;;
   status) status_all ;;
   creds|credentials|users) exec "$SCRIPT_DIR/start.sh" creds ;;
   logs)
-    name=${2:-api}; tail -f "$(log_file "$name")" ;;
+    name=${2:-api}
+    if [[ "$name" == "authentik" ]]; then authentik_compose logs -f --tail 100 server worker; exit; fi
+    tail -f "$(log_file "$name")" ;;
   *) echo "Uso: $0 {start|stop|restart [servicio]|stop-infra|status|creds|logs [servicio]}" >&2; exit 2 ;;
 esac
 
