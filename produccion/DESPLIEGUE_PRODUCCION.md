@@ -62,9 +62,9 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
 
 ### Versión a instalar
 
-El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La API usa **`v1.0.1-stable`**, que incluye el paquete `pkg/uploads` requerido al compilar. Storefront, admin y POS usan **`v1.0.0-stable`**. `.env.prod.example` fija estas referencias.
+El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. API, admin y POS usan **`v1.1.0-stable`**; la tienda, **`v1.0.1-stable`**. `.env.prod.example` fija estas referencias.
 
-- `glamour-ops`, donde vive este instalador, va en **`v1.0.1-stable`**, la versión que funciona en cualquier proveedor. Se usa con `git -C ops checkout v1.0.1-stable` después de clonarlo (§3).
+- `glamour-ops`, donde vive este instalador, va en **`v1.1.1-stable`**. Se usa con `git -C ops checkout v1.1.1-stable` después de clonarlo (§3).
 - Si más adelante se quiere desplegar otra versión, basta cambiar las `REF_*` de `datos.env`.
 - La API necesita los interruptores `PAGOS_ONLINE`/`CORREO`, incluidos desde `v1.0.0-stable`. Sin ellos no arranca en producción, porque exige Wompi y SMTP.
 
@@ -77,11 +77,11 @@ cd /opt/glamour
 export GITHUB_TOKEN=<token de solo lectura>          # no se guarda en disco
 git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/jhstiven12/glamour-ops.git" ops
 git -C ops remote set-url origin https://github.com/jhstiven12/glamour-ops.git
-git -C ops checkout -q v1.0.1-stable      # instalador para cualquier proveedor
+git -C ops checkout -q v1.1.1-stable      # instalador para cualquier proveedor
 
 cd ops/produccion
 cp .env.prod.example datos.env
-nano datos.env        # IP_PUBLICA, ADMIN_EMAIL y CORREO_LETSENCRYPT (las REF_* ya van en v1.0.0-stable)
+nano datos.env        # IP_PUBLICA, ADMIN_EMAIL y CORREO_LETSENCRYPT (las REF_* ya traen las versiones)
 
 sudo -E ./instalar.sh --lista     # ver los 14 pasos
 sudo -E ./instalar.sh             # -E conserva GITHUB_TOKEN para el paso 5
