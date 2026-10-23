@@ -16,7 +16,8 @@
 set -uo pipefail
 
 PRODUCCION="${GLAMOUR_PRODUCCION:-/opt/glamour/ops/produccion}"
-RAIZ="$(cd "$PRODUCCION/../.." && pwd)"
+OPS="$(cd "$PRODUCCION/.." && pwd)"
+RAIZ="$(cd "$OPS/.." && pwd)"
 DESTINO_BASE="${GLAMOUR_RESPALDOS:-/var/backups/glamour}"
 RETENCION_DIAS="${GLAMOUR_RETENCION_DIAS:-7}"
 FECHA="$(date +%Y%m%d-%H%M)"
@@ -32,11 +33,13 @@ MONGO_ROOT_PASSWORD="$(leer_var "$PRODUCCION/.env" MONGO_ROOT_PASSWORD)"
 [[ -n "$MONGO_ROOT_PASSWORD" ]] || fallar "no encuentro MONGO_ROOT_PASSWORD en $PRODUCCION/.env"
 
 umask 077
-mkdir -p "$DESTINO" || fallar "no se pudo crear $DESTINO"
+mkdir -p "$DESTINO_BASE" || fallar "no se pudo crear $DESTINO_BASE"
 
 # Espacio: no llenar el disco con un respaldo (dejaría sin espacio a MongoDB).
 libre_mb=$(df -Pm "$DESTINO_BASE" | awk 'NR==2 {print $4}')
 (( libre_mb > 2048 )) || fallar "menos de 2 GB libres en $DESTINO_BASE ($libre_mb MB)"
+
+mkdir -p "$DESTINO" || fallar "no se pudo crear $DESTINO"
 
 log "MongoDB…"
 if docker container inspect glamour-mongodb >/dev/null 2>&1; then
@@ -56,7 +59,7 @@ log "uploads…"
 tar -C "$RAIZ" -czf "$DESTINO/uploads.tar.gz" uploads || fallar "tar de uploads"
 
 log "secretos…"
-tar -C "$RAIZ" -czf "$DESTINO/secretos.tar.gz" ops/produccion/.env glamour-go/.env || fallar "tar de secretos"
+tar -C "$RAIZ" -czf "$DESTINO/secretos.tar.gz" "${OPS##*/}/produccion/.env" glamour-go/.env || fallar "tar de secretos"
 
 sha256sum "$DESTINO"/* > "$DESTINO/SHA256SUMS"
 log "listo: $DESTINO ($(du -sh "$DESTINO" | cut -f1))"
