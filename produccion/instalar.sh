@@ -748,6 +748,8 @@ paso_11() {
   done
   docker builder prune -af >>"$LOG" 2>&1 || true
   "${COMPOSE[@]}" up -d >>"$LOG" 2>&1 || fallar "no arrancó el stack"
+  # Kong guarda la IP de los backends: si se recrearon, seguiría yendo a la vieja (502).
+  "${COMPOSE[@]}" restart kong >>"$LOG" 2>&1 || fallar "no se pudo reiniciar Kong"
   local c
   for c in glamour-meili glamour-kong glamour-api glamour-pos glamour-storefront; do
     esperar "$c sano" 60 sano "$c"

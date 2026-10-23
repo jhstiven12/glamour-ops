@@ -202,6 +202,7 @@ Los secretos de `secretos.tar.gz` solo se usan en un servidor **nuevo**: van ant
 | "Emisor del token no reconocido" | Se cambió el dominio sin regenerar: `--desde 9`, que reescribe Authentik, Kong y los frontends. |
 | La API no arranca: "configuración no apta para producción" | Leer la lista del error en `docker logs glamour-api`. Si menciona Wompi o SMTP, el código desplegado no tiene los interruptores (§2, revisión previa). |
 | Crear un cajero falla con permisos de Authentik | Repetir el paso 9 (recrea las cuentas de servicio) y reiniciar `glamour-api` y `glamour-pos`. |
+| Tras actualizar, `api.<dominio>/api/v1/*` responde 502 y `docker logs glamour-kong` muestra `connect() failed` hacia una IP vieja | Kong guardó la IP anterior de los backends recreados. `$C restart kong`. El paso 11 ya lo hace solo. |
 | Contenedor reiniciándose por memoria (`OOMKilled` en `docker inspect`) | Subir **solo** ese `mem_limit` en `docker-compose.prod.yml` (de 64 en 64 MB) y `$C up -d <servicio>`. Anotar el cambio. |
 
 ## 10. Pasar a dominio propio (más adelante)

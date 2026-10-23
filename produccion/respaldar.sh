@@ -56,7 +56,9 @@ docker exec glamour-authentik-postgres pg_dump -U authentik -d authentik --forma
   > "$DESTINO/authentik.pgdump" || fallar "pg_dump de Authentik"
 
 log "uploads…"
-tar -C "$RAIZ" -czf "$DESTINO/uploads.tar.gz" uploads || fallar "tar de uploads"
+# tar sale con 1 si una foto cambió mientras la leía (p. ej. una carga en curso): no es fallo.
+tar -C "$RAIZ" --warning=no-file-changed -czf "$DESTINO/uploads.tar.gz" uploads
+(( $? <= 1 )) || fallar "tar de uploads"
 
 log "secretos…"
 tar -C "$RAIZ" -czf "$DESTINO/secretos.tar.gz" "${OPS##*/}/produccion/.env" glamour-go/.env || fallar "tar de secretos"
