@@ -808,7 +808,9 @@ Wants=docker.service
 Type=oneshot
 Environment=AUTHENTIK_URL=${URL_AUTH}
 WorkingDirectory=${GENERADO}/gateway
-ExecStart=${GENERADO}/gateway/sync-jwks.sh --reload
+# Por bash y no directo: con SELinux, systemd (init_t) no puede ejecutar un
+# script que vive bajo /root (admin_home_t) y el timer fallaba con 203/EXEC.
+ExecStart=/bin/bash ${GENERADO}/gateway/sync-jwks.sh --reload
 EOF
   cp "$OPS/gateway/glamour-sync-jwks.timer" /etc/systemd/system/
   install -m 750 "$AQUI/respaldar.sh" /usr/local/sbin/glamour-respaldar
