@@ -62,9 +62,9 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
 
 ### Versión a instalar
 
-El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La API usa **`v1.1.4-stable`**; el admin, **`v1.1.5-stable`**; el POS, **`v1.1.1-stable`**; la tienda, **`v1.0.1-stable`**. `.env.prod.example` fija estas referencias.
+El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La API usa **`v1.1.5-stable`**; el admin, **`v1.1.6-stable`**; el POS, **`v1.1.2-stable`**; la tienda, **`v1.0.2-stable`**. `.env.prod.example` fija estas referencias.
 
-- `glamour-ops`, donde vive este instalador, va en **`v1.1.6-stable`**. Se usa con `git -C ops checkout v1.1.6-stable` después de clonarlo (§3).
+- `glamour-ops`, donde vive este instalador, va en **`v1.1.7-stable`**. Se usa con `git -C ops checkout v1.1.7-stable` después de clonarlo (§3).
 - Si más adelante se quiere desplegar otra versión, basta cambiar las `REF_*` de `datos.env`.
 - La API necesita los interruptores `PAGOS_ONLINE`/`CORREO`, incluidos desde `v1.0.0-stable`. Sin ellos no arranca en producción, porque exige Wompi y SMTP.
 
@@ -77,7 +77,7 @@ cd /opt/glamour
 export GITHUB_TOKEN=<token de solo lectura>          # no se guarda en disco
 git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/jhstiven12/glamour-ops.git" ops
 git -C ops remote set-url origin https://github.com/jhstiven12/glamour-ops.git
-git -C ops checkout -q v1.1.6-stable      # instalador para cualquier proveedor
+git -C ops checkout -q v1.1.7-stable      # instalador para cualquier proveedor
 
 cd ops/produccion
 cp .env.prod.example datos.env
@@ -122,6 +122,7 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 - [ ] `docker stats --no-stream`: ningún contenedor cerca de su límite, y `free -m` con más de 1 GB disponible.
 - [ ] `sudo reboot`: a los 3 minutos todo vuelve solo (`docker ps` sano; MongoDB nativo activo o contenedor `glamour-mongodb` activo).
 - [ ] Existe un respaldo en `/var/backups/glamour/<fecha>/` con `SHA256SUMS`.
+- [ ] Redirecciones: en el admin, «Punto de Venta» abre `https://pos.<dominio>`. Cerrar sesión en el admin vuelve a `https://admin.<dominio>/admin/login`, y en la tienda a `https://tienda.<dominio>/`. Al volver a entrar, Authentik pide la contraseña. Esto lo hacen los flujos `glamour-cierre-*` del paso 9.
 
 ## 5. Credenciales
 
