@@ -329,7 +329,7 @@ services:
         NEXT_PUBLIC_IMAGE_HOST: https://api.${DOMINIO_BASE}
         NEXT_PUBLIC_SITE_URL: https://tienda.${DOMINIO_BASE}
         NEXT_PUBLIC_OIDC_AUTHORITY: https://auth.${DOMINIO_BASE}/application/o/glamour-store/
-        NEXT_PUBLIC_OIDC_REDIRECT_URI: https://tienda.${DOMINIO_BASE}/auth/callback
+        NEXT_PUBLIC_ADMIN_URL: https://admin.${DOMINIO_BASE}
         NEXT_PUBLIC_WOMPI_PUBLIC_KEY: ""
         NEXT_PUBLIC_WHATSAPP_CHECKOUT_NUMBER: ${WHATSAPP_CHECKOUT_NUMBER:-}
     image: glamour-storefront:prod
@@ -362,7 +362,7 @@ services:
         VITE_POS_API_URL: https://api.${DOMINIO_BASE}/pos
         VITE_OIDC_AUTHORITY: https://auth.${DOMINIO_BASE}/
         VITE_OIDC_METADATA_URL: https://auth.${DOMINIO_BASE}/application/o/glamour-admin/.well-known/openid-configuration
-        VITE_OIDC_REDIRECT_URI: https://admin.${DOMINIO_BASE}/auth/callback
+        VITE_POS_URL: https://pos.${DOMINIO_BASE}
         VITE_STORE_URL: https://tienda.${DOMINIO_BASE}
     image: glamour-admin:prod
     container_name: glamour-admin

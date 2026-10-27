@@ -236,17 +236,44 @@ print("→ OAuth2 providers")
 # Vida de los tokens: el access token es corto (Kong rechaza cualquiera que
 # viva más de 1 h, ver ops/gateway/kong.yml maximum_expiration) y se renueva
 # con el refresh token, que Authentik rota en cada uso (threshold 0).
+# ── Cerrar sesión: de vuelta a la app ────────────────────────────────────────
+# Authentik 2025.10 ignora post_logout_redirect_uri: su end-session solo corre
+# el invalidation flow del provider y deja al usuario en su propia pantalla
+# («Has cerrado sesión de…»). Cada app tiene el suyo: cierra también la sesión
+# de Authentik (si no, «Iniciar sesión» volvía a entrar sin pedir la
+# contraseña) y regresa a la app.
+def flujo_cierre(slug, nombre, destino):
+    salir, _ = upsert("/stages/user_logout/", "name", "glamour-cerrar-sesion",
+                      {"name": "glamour-cerrar-sesion"})
+    cuerpo_volver = {"name": f"{slug}-volver", "mode": "static",
+                     "target_static": destino, "keep_context": False}
+    volver, creado = upsert("/stages/redirect/", "name", cuerpo_volver["name"], cuerpo_volver)
+    if not creado:
+        update("/stages/redirect/", volver["pk"], cuerpo_volver)
+    cuerpo_flujo = {"name": nombre, "slug": slug, "title": nombre,
+                    "designation": "invalidation", "authentication": "none"}
+    flujo, creado = upsert("/flows/instances/", "slug", slug, cuerpo_flujo)
+    if not creado:
+        update("/flows/instances/", slug, cuerpo_flujo)
+    for orden, etapa in ((10, salir), (20, volver)):
+        if not list_first("/flows/bindings/", target=flujo["pk"], stage=etapa["pk"]):
+            req("POST", "/flows/bindings/", {"target": flujo["pk"], "stage": etapa["pk"], "order": orden})
+    print(f"  flow {slug:35} → {destino}")
+    return flujo["pk"]
+
+
 def make_provider(name, client_type, redirect_uris, scope_pks, *,
                   access_validity="minutes=10",
                   refresh_validity="days=1",
-                  client_secret=None):
+                  client_secret=None,
+                  invalidation_flow=None):
     body = {
         "name": name,
         "client_type": client_type,            # confidential | public
         "client_id": name,
         "authorization_flow": flow_auth_pk,
         "authentication_flow": flow_authn_pk,
-        "invalidation_flow": flow_inv_pk,
+        "invalidation_flow": invalidation_flow or flow_inv_pk,
         "signing_key": signing_key_pk,
         "access_code_validity": "minutes=10",
         "access_token_validity": access_validity,
@@ -300,6 +327,8 @@ prov_admin, c = make_provider(
     # al menos una vez cada 30 días. Sin guardarla vive en sessionStorage y se
     # va al cerrar el navegador; cerrar sesión revoca el refresh.
     refresh_validity="days=30",
+    invalidation_flow=flujo_cierre("glamour-cierre-admin", "Cerrar sesión del panel",
+                                   f"{ADMIN_URL}/admin/login"),
 )
 print(f"  glamour-admin-panel = {prov_admin['pk']} ({'created' if c else 'updated'})")
 
@@ -338,6 +367,8 @@ prov_store, c = make_provider(
     api_scope_pks + interactivo_pks,
     access_validity="minutes=10",
     refresh_validity="days=7",
+    invalidation_flow=flujo_cierre("glamour-cierre-tienda", "Cerrar sesión de la tienda",
+                                   f"{STORE_URL_PROVIDER}/"),
 )
 print(f"  glamour-store       = {prov_store['pk']} ({'created' if c else 'updated'})")
 
