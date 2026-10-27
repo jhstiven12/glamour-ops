@@ -41,3 +41,15 @@ node caidas.js dos_pestanas_renuevan # uno solo
 Todo debe salir en VERDE. El de dos pestañas informa cuántos canjes del refresh
 hubo: debe ser 1 (con 2, Authentik rechaza el segundo con invalid_grant).
 
+## Caídas de sesión de la tienda (`caidas-tienda.js`)
+
+Lo mismo para el cliente de la tienda (:3000), con sus escenarios propios:
+reabrir el navegador u otra pestaña con el token vencido, volver de la
+suspensión, la red caída al renovar, un 401 de la API (no debe pasar por
+/login), dos pestañas renovando, cerrar sesión en una pestaña (se cierran
+todas) y una sesión guardada por la versión anterior en sessionStorage.
+
+```bash
+node caidas-tienda.js                # ~3 min, 10 escenarios
+```
+
