@@ -23,3 +23,21 @@ for n in ['glamour-store','glamour-admin-panel']:
 
 Qué debe salir: `renovación automática: sí`, `sesión viva` con 0 401,
 `revocaciones en Authentik=2` al cerrar sesión, 0 errores y 0 reportes CSP.
+
+## Caídas de sesión del admin (`caidas.js`)
+
+Cada escenario entra de cero y comprueba si la sesión sobrevive a un evento
+real: recargar, reabrir el navegador con la sesión guardada, otra pestaña, un
+502 o un corte de red en `/auth/me`, la red caída justo al renovar (también en
+la renovación automática), dos pestañas renovando a la vez y el aviso de
+«guardar el inicio de sesión». De control, un refresh revocado debe cerrarla.
+
+```bash
+cd ops/tests/e2e-sesion && npm install
+node caidas.js                       # ~3 min, 12 escenarios
+node caidas.js dos_pestanas_renuevan # uno solo
+```
+
+Todo debe salir en VERDE. El de dos pestañas informa cuántos canjes del refresh
+hubo: debe ser 1 (con 2, Authentik rechaza el segundo con invalid_grant).
+
