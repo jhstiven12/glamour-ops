@@ -53,3 +53,34 @@ todas) y una sesión guardada por la versión anterior en sessionStorage.
 node caidas-tienda.js                # ~3 min, 10 escenarios
 ```
 
+
+## Redirecciones de sesión (`redirecciones.js`)
+
+Comprueba a dónde manda cada salto de sesión, con login real por Authentik:
+
+- un enlace directo sin sesión vuelve a esa página tras entrar, tanto en el admin (`/admin/productos?q=…`) como en la tienda (`/cuenta/pedidos`, o el carrito desde «Iniciar sesión»);
+- cerrar sesión deja en el login del panel o en el inicio de la tienda, y volver a entrar **pide la contraseña**;
+- el enlace «Punto de Venta» del admin y «Administración» de la tienda llevan a la otra app y no a una ruta inexistente;
+- «Ir al portal de identidad» (cambiar contraseña) abre una página que existe.
+
+```bash
+node redirecciones.js                       # los 9 escenarios (~1,5 min)
+node redirecciones.js tienda_cerrar_sesion  # uno
+```
+
+El cierre de sesión depende de los flujos `glamour-cierre-admin` y
+`glamour-cierre-tienda` de Authentik. Authentik 2025.10 ignora
+`post_logout_redirect_uri`, así que esos flujos cierran su sesión y redirigen.
+Los crean `auth-poc/bootstrap.py` (desarrollo) y
+`ops/produccion/authentik/configurar_authentik.py` (paso 9 de `instalar.sh`).
+
+## Nada horneado apunta a localhost (`../sin-localhost.sh`)
+
+Construye admin, POS y tienda con los args del compose de producción y sin
+los `.env` locales, y lista toda URL a `localhost` o `127.0.0.1` que quede en
+lo que descarga el navegador. Se exceptúa el agente de impresión, que sí corre
+en el equipo de la caja. Desde la raíz de GLAMOUR:
+
+```bash
+ops/tests/sin-localhost.sh             # ~3 min; sale 1 si algo apunta a localhost
+```
