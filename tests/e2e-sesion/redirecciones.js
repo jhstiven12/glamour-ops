@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright-core');
+const { completarLogin } = require('./authentik');
 
 const secretos = Object.fromEntries(fs.readFileSync(path.resolve(__dirname, '../../../auth-poc/.poc-secrets.env'), 'utf8')
   .split('\n').filter((l) => l.includes('=') && !l.startsWith('#')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]));
@@ -21,12 +22,7 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function autenticar(pagina, { usuario, clave }) {
   await pagina.waitForURL((u) => u.origin === AUTHENTIK, { timeout: 30000 });
-  await pagina.locator('input[name="uidField"]').fill(usuario);
-  await pagina.locator('button[type="submit"]').first().click();
-  const campo = pagina.locator('ak-stage-password input[name="password"]');
-  await campo.waitFor({ state: 'visible', timeout: 30000 });
-  await campo.fill(clave);
-  await campo.press('Enter');
+  await completarLogin(pagina, usuario, clave);
   await pagina.waitForURL((u) => u.origin !== AUTHENTIK, { timeout: 60000 });
 }
 
@@ -86,7 +82,7 @@ async function entrarTienda(nav, quien = CLIENTE, desde = '/login') {
 // y no volver a entrar solo con la sesión del IdP.
 async function pideCredenciales(p) {
   await p.waitForURL((u) => u.origin === AUTHENTIK || !u.pathname.includes('login'), { timeout: 30000 });
-  const campo = p.locator('input[name="uidField"]');
+  const campo = p.locator('form.pf-c-form input[name="uidField"]');
   return (await campo.waitFor({ state: 'visible', timeout: 15000 }).then(() => true).catch(() => false))
     ? 'pide credenciales' : `entró sin pedirlas (${new URL(p.url()).pathname})`;
 }

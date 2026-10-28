@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright-core');
+const { completarLogin } = require('./authentik');
 
 const secretos = Object.fromEntries(fs.readFileSync(path.resolve(__dirname, '../../../auth-poc/.poc-secrets.env'), 'utf8')
   .split('\n').filter((l) => l.includes('=') && !l.startsWith('#')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]));
@@ -21,12 +22,7 @@ async function entrarSinResponder(pagina) {
   await pagina.goto(`${BASE}/admin/login`, { waitUntil: 'domcontentloaded' });
   await pagina.getByRole('button', { name: /iniciar|continuar|entrar|authentik/i }).first().click();
   await pagina.waitForURL(/localhost:9000/, { timeout: 30000 });
-  await pagina.locator('input[name="uidField"]').fill(secretos.ADMIN_EMAIL || secretos.ADMIN_USERNAME);
-  await pagina.locator('button[type="submit"]').first().click();
-  const clave = pagina.locator('ak-stage-password input[name="password"]');
-  await clave.waitFor({ state: 'visible', timeout: 30000 });
-  await clave.fill(secretos.ADMIN_PASSWORD);
-  await clave.press('Enter');
+  await completarLogin(pagina, secretos.ADMIN_EMAIL || secretos.ADMIN_USERNAME, secretos.ADMIN_PASSWORD);
   await pagina.waitForURL((u) => u.origin === BASE && !/callback|login/.test(u.pathname), { timeout: 60000 });
   await pagina.getByRole('button', { name: 'Sí, guardar' }).waitFor({ state: 'visible', timeout: 20000 });
 }
@@ -35,12 +31,7 @@ async function entrar(pagina, recordar) {
   await pagina.goto(`${BASE}/admin/login`, { waitUntil: 'domcontentloaded' });
   await pagina.getByRole('button', { name: /iniciar|continuar|entrar|authentik/i }).first().click();
   await pagina.waitForURL(/localhost:9000/, { timeout: 30000 });
-  await pagina.locator('input[name="uidField"]').fill(secretos.ADMIN_EMAIL || secretos.ADMIN_USERNAME);
-  await pagina.locator('button[type="submit"]').first().click();
-  const clave = pagina.locator('ak-stage-password input[name="password"]');
-  await clave.waitFor({ state: 'visible', timeout: 30000 });
-  await clave.fill(secretos.ADMIN_PASSWORD);
-  await clave.press('Enter');
+  await completarLogin(pagina, secretos.ADMIN_EMAIL || secretos.ADMIN_USERNAME, secretos.ADMIN_PASSWORD);
   await pagina.waitForURL((u) => u.origin === BASE && !/callback|login/.test(u.pathname), { timeout: 60000 });
   const boton = pagina.getByRole('button', { name: recordar ? 'Sí, guardar' : 'Solo esta vez' });
   await boton.waitFor({ state: 'visible', timeout: 20000 });

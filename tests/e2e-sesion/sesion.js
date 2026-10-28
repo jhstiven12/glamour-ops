@@ -3,6 +3,7 @@
 // y reportes de CSP. Uso: node sesion.js tienda|admin
 const fs = require('fs');
 const { chromium } = require('playwright-core');
+const { completarLogin } = require('./authentik');
 
 const secretos = Object.fromEntries(
   fs.readFileSync(require('path').resolve(__dirname, '../../../auth-poc/.poc-secrets.env'), 'utf8')
@@ -64,13 +65,8 @@ const decodificar = (t) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').
   await visitar(CFG.login);
   await pagina.getByRole('button', { name: /iniciar|continuar|entrar|authentik/i }).first().click();
   await pagina.waitForURL(/localhost:9000/, { timeout: 30000 });
-  await pagina.locator('input[name="uidField"]').fill(CFG.usuario);
-  await pagina.locator('button[type="submit"]').first().click();
   if (!CFG.clave) throw new Error('sin contraseña de prueba en .poc-secrets.env');
-  const campoClave = pagina.locator('ak-stage-password input[name="password"]');
-  await campoClave.waitFor({ state: 'visible', timeout: 30000 });
-  await campoClave.fill(CFG.clave);
-  await campoClave.press('Enter');
+  await completarLogin(pagina, CFG.usuario, CFG.clave);
   await pagina.waitForURL((u) => u.origin === CFG.base && !/auth\/callback/.test(u.pathname), { timeout: 60000 });
   await pagina.waitForFunction((k) => !!localStorage.getItem(k), CFG.claveToken, { timeout: 30000 });
   const t1 = await pagina.evaluate((k) => localStorage.getItem(k), CFG.claveToken);

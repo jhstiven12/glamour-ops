@@ -76,10 +76,15 @@ window.authentik.flow = {
     outline: 2px solid rgba(230, 15, 118, 0.8);
     outline-offset: 2px;
 }
+/* En el teléfono no flota: fijo tapaba el logo de la tarjeta (más aún con el
+ * modo de compatibilidad para gestores de contraseñas, que la sube). En el
+ * flujo normal ocupa su sitio arriba y la tarjeta empieza debajo. */
 @media (max-width: 520px) {
     .glamour-back-to-store {
-        top: 14px;
-        left: 14px;
+        position: relative;
+        top: auto;
+        left: auto;
+        margin: 14px 0 6px 14px;
         padding: 8px 13px 8px 10px;
         font-size: 12.5px;
     }

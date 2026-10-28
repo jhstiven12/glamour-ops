@@ -122,6 +122,10 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 - [ ] `docker stats --no-stream`: ningún contenedor cerca de su límite, y `free -m` con más de 1 GB disponible.
 - [ ] `sudo reboot`: a los 3 minutos todo vuelve solo (`docker ps` sano; MongoDB nativo activo o contenedor `glamour-mongodb` activo).
 - [ ] Existe un respaldo en `/var/backups/glamour/<fecha>/` con `SHA256SUMS`.
+- [ ] Contraseñas guardadas: en un Android (Chrome) y en un iPhone (Safari), entrar a `https://tienda.<dominio>` o `https://admin.<dominio>`.
+  - El teléfono debe ofrecer guardar la contraseña, y al volver tras cerrar sesión debe ofrecer rellenarla.
+  - Con «Recuérdame en este dispositivo», el correo debe venir escrito.
+  - Esto lo dan el modo compatibilidad y la contraseña en la misma pantalla del paso 9.
 - [ ] Redirecciones: en el admin, «Punto de Venta» abre `https://pos.<dominio>`. Cerrar sesión en el admin vuelve a `https://admin.<dominio>/admin/login`, y en la tienda a `https://tienda.<dominio>/`. Al volver a entrar, Authentik pide la contraseña. Esto lo hacen los flujos `glamour-cierre-*` del paso 9.
 
 ## 5. Credenciales

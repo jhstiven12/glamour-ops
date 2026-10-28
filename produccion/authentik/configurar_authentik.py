@@ -498,10 +498,29 @@ for slug, title in flow_titles.items():
         print(f"  flow {slug:35} → \"{title}\"")
 
 # Identification stage: email-only login (cleaner UX que "Email or username").
+# Correo y contraseña en la misma pantalla y «Recuérdame en este dispositivo»:
+# en dos pasos, los gestores de contraseñas (Google, Apple, el del navegador)
+# no los guardaban juntos ni el correo quedaba recordado. La política del
+# flujo "default-authentication-flow-password-stage" salta la etapa de
+# contraseña aparte, así que no se pide dos veces.
 ident = list_first("/stages/identification/", name="default-authentication-identification")
+clave_stage = list_first("/stages/password/", name="default-authentication-password")
 if ident:
-    update("/stages/identification/", ident["pk"], {"user_fields": ["email"]})
-    print("  identification stage → user_fields=['email']")
+    update("/stages/identification/", ident["pk"], {
+        "user_fields": ["email"],
+        "password_stage": clave_stage["pk"] if clave_stage else None,
+        "enable_remember_me": True,
+    })
+    print("  identification stage → user_fields=['email'] · contraseña en la misma pantalla · recuérdame")
+
+# Modo compatibilidad: sin shadow DOM (ShadyDOM), así los gestores de
+# contraseñas del celular ven los campos de entrar, registrarse, recuperar y
+# cambiar la contraseña.
+for designacion in ("authentication", "enrollment", "recovery", "stage_configuration"):
+    for f in (req("GET", "/flows/instances/", params={"designation": designacion, "page_size": 999}) or {}).get("results", []):
+        if not f.get("compatibility_mode"):
+            update("/flows/instances/", f["slug"], {"compatibility_mode": True})
+            print(f"  flow {f['slug']:35} → compatibilidad con gestores de contraseñas")
 
 # Prompts: traducir label + placeholder al español.
 prompt_translations = {

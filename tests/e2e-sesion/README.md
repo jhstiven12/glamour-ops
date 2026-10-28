@@ -84,3 +84,25 @@ en el equipo de la caja. Desde la raíz de GLAMOUR:
 ```bash
 ops/tests/sin-localhost.sh             # ~3 min; sale 1 si algo apunta a localhost
 ```
+
+## Gestores de contraseñas (`credenciales.js`)
+
+Google, Apple y el gestor del navegador no guardaban ni rellenaban el login: el formulario de Authentik vivía en shadow DOM, que los gestores del celular no ven, y el correo y la contraseña iban en dos pantallas. Ahora:
+
+- los flujos de Authentik tienen el **modo compatibilidad**: sin shadow DOM, porque se carga ShadyDOM;
+- la identificación lleva la contraseña en la misma pantalla y **«Recuérdame en este dispositivo»**.
+
+```bash
+node credenciales.js     # ~10 s
+```
+
+Comprueba lo que esos gestores necesitan, leyendo el DOM real por CDP:
+
+- correo (`uidField`) y contraseña en el mismo `<form>`, fuera de shadow DOM y con `autocomplete="current-password"`;
+- tras entrar con «Recuérdame» y cerrar sesión, el login ya trae el correo.
+
+El aviso de «guardar contraseña» no sale en un navegador automatizado: eso se confirma en un teléfono.
+
+**GOTCHA:** con ShadyDOM, `document.querySelector` no encuentra los campos. ShadyDOM lo parchea para esconder los «shadow roots» emulados. Hay que usar CDP o los localizadores de Playwright.
+
+`authentik.js` (`completarLogin`) completa el login para todas estas pruebas, en uno o dos pasos.
