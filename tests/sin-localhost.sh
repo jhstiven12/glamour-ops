@@ -16,7 +16,10 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 DOMINIO=glamour.test
 # El agente de impresión corre en el propio computador del cajero: es legítimo.
-PERMITIDOS='127\.0\.0\.1:9123|new URL\([a-zA-Z_$]+,"http://127\.0\.0\.1"\)|location\.href\|\|"http://localhost"'
+# Bases ficticias de librerías para PARSEAR URLs (oidc-client-ts, axios,
+# react-router): en un navegador real siempre usan location.origin y nunca
+# navegan a localhost. Vite 8 (rolldown) emite backticks: por eso ["'`].
+PERMITIDOS='127\.0\.0\.1:9123|new URL\([a-zA-Z_$]+,["'\''`]http://127\.0\.0\.1["'\''`]\)|location\.href\|\|["'\''`]http://localhost["'\''`]|new URL\(["'\''`]http://localhost["'\''`]\)|=["'\''`]http://localhost["'\''`];[a-zA-Z_$]+&&\([a-zA-Z_$]+=[a-zA-Z_$]+\.location\.'
 ROJOS=0
 
 args_de() {

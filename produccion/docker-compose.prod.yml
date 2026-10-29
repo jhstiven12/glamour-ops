@@ -37,7 +37,11 @@ x-backend-env: &backend-env
   MONGODB_NAME: glamour
   REDIS_URL: redis://glamour-redis:6379
   MEILI_HOST: http://meilisearch:7700
-  MEILI_API_KEY: ${MEILI_MASTER_KEY}
+  # Preferir una API key de permisos limitados (crearla con la master key:
+  # curl -X POST http://meilisearch:7700/keys -H "Authorization: Bearer $MEILI_MASTER_KEY" \
+  #   -d '{"actions":["search","documents.*","indexes.*","settings.*","tasks.*"],"indexes":["*"],"expiresAt":null}'
+  # y exportar MEILI_BACKEND_KEY). Sin ella se cae a la master para no romper el arranque.
+  MEILI_API_KEY: ${MEILI_BACKEND_KEY:-${MEILI_MASTER_KEY}}
   # Todo lo que habla con Authentik va por su URL pública: el `iss` de los
   # tokens sale de la URL de la petición y tiene que ser el mismo que ven el
   # navegador, Kong y el backend. Dentro de la red, auth.<dominio> es un alias

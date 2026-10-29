@@ -50,7 +50,14 @@ api.{$DOMINIO_BASE} {
 	request_body {
 		max_size 25MB
 	}
-	reverse_proxy glamour-kong:8000
+	reverse_proxy glamour-kong:8000 {
+		# Caddy no manda X-Forwarded-Port y Kong entonces pone el SUYO (8000):
+		# publicBaseURL (glamour-go) lo anexaría y las URLs absolutas de hero
+		# slides y banners saldrían https://api.<dominio>:8000/uploads/… — rotas
+		# para el navegador. Con el puerto público real (443), el backend lo
+		# omite por ser el puerto por defecto.
+		header_up X-Forwarded-Port {http.request.port}
+	}
 }
 
 auth.{$DOMINIO_BASE} {
