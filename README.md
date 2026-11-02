@@ -141,7 +141,9 @@ python3 fix_shade_colors.py --apply  # aplicar cambios
 ```bash
 ./start.sh              # ▶ Inicia todos los servicios
 ./native.sh start       # ▶ Inicia toda la aplicación sin Docker
-./native.sh status      # 📊 Estado de API, frontends e infraestructura
+./native.sh status      # 📊 Estado, pid, puerto y salud HTTP de cada servicio
+./native.sh logs pos    # 📜 Sigue el log de un servicio
+./native.sh help        # ❓ Comandos y variables
 ./native.sh creds       # 🔑 Credenciales de prueba por rol
 ./native.sh stop-infra  # ⏹ Detiene MongoDB, Redis y Meilisearch
 ./start.sh stop         # ⏹ Detiene todo (kill + libera puertos)
@@ -158,7 +160,8 @@ Desde la raíz del proyecto: `./ops/native.sh start`.
 Requiere Go, Node/npm, curl, setsid, ss, MongoDB con replica set, mongosh,
 Redis (`redis-cli`/`redis-server`) o Valkey (`valkey-cli`/`valkey-server`); Meilisearch necesita un servicio accesible o su binario local.
 Authentik debe estar disponible en las URLs configuradas en `glamour-go/.env`.
-Las dependencias npm deben estar instaladas en los tres frontends.
+Las dependencias npm de los frontends se instalan solas (`npm ci`) si faltan o si
+cambió el `package-lock.json`; `NATIVE_NPM_INSTALL=0` lo desactiva.
 
 El modo nativo usa los puertos 6010, 6001, 3000–3002 y 3101–3102.
 Si el stack Docker ocupa esos puertos, ejecuta `./ops/start.sh stop` antes
@@ -169,6 +172,11 @@ hacia Meilisearch y espera su confirmación para evitar búsquedas incompletas.
 El arranque verifica HTTP y termina con error si un servicio falla;
 los logs quedan en `logs/native/`. `./ops/native.sh stop` detiene los procesos
 iniciados, incluso si el arranque anterior quedó incompleto.
+api y pos se recompilan y reinician solos al guardar cambios en `glamour-go`
+(espera a que terminen los guardados en ráfaga y confirma `/health`); si no compila
+sigue la versión anterior. `GO_RECARGA=0` vuelve a `go run`. Los logs rotan al
+superar `NATIVE_LOG_MAX_MB` (20 por defecto) y los PID se validan contra el
+instante de arranque del proceso para no confundir procesos ajenos tras reiniciar.
 
 Validación del lanzador: `python3 -m unittest discover -s ops/tests -p test_native.py`.
 
