@@ -68,8 +68,8 @@ GLAMOUR/
 | Rol | Alcance |
 |---|---|
 | `client` | Tienda online: catálogo, órdenes propias, wishlist, reseñas |
-| `cashier` | POS de sucursal asignada: ventas, caja, consulta productos |
-| `operator` | POS todas las sucursales, inventario, reportes |
+| `cashier` | POS de su sucursal: ventas y consulta de productos; el resto (caja, descuentos, cartera, anular…) según los permisos que se le marquen en POS → Cajeros |
+| `operator` | Encargado de UNA sucursal (la asignada): ve su stock, sus pedidos y sus ventas/reportes POS; ajusta stock y cambia el estado de pedidos de su sucursal. Sin sucursal asignada no entra. No ve contabilidad, nómina, usuarios ni configuración |
 | `admin` | Todo: admin panel, contabilidad, usuarios, configuración |
 
 ## ⚠️ Reglas de Oro

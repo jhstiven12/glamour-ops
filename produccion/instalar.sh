@@ -578,6 +578,9 @@ paso_7() {
   secreto GATEWAY_SHARED_SECRET "aleatorio_hex 32"
   secreto MEILI_MASTER_KEY "aleatorio_hex 32"
   secreto TELEMETRY_SALT "aleatorio_hex 32"
+  # Cifra en la base las credenciales de caja (AES-256). Si se pierde, el POS
+  # las vuelve a pedir a Authentik en el siguiente inicio de cada cajero.
+  secreto POS_CREDENTIAL_KEY "openssl rand -base64 32"
   secreto AUTHENTIK_PG_PASSWORD "aleatorio_clave 40"
   secreto AUTHENTIK_SECRET_KEY "aleatorio_clave 60"
   secreto AUTHENTIK_BOOTSTRAP_PASSWORD "aleatorio_clave 24"
@@ -640,6 +643,7 @@ S2S_CLIENT_SECRET=${S2S_CLIENT_SECRET:-}
 S2S_SCOPE=glamour-pos
 POS_CLIENT_ID=glamour-pos
 POS_CLIENT_SECRET=${POS_CLIENT_SECRET:-}
+POS_CREDENTIAL_KEY=${POS_CREDENTIAL_KEY}
 
 AUTHENTIK_TOKEN=${AUTHENTIK_TOKEN_CONSULTA:-}
 AUTHENTIK_TOKEN_POS=${AUTHENTIK_TOKEN_POS:-}
