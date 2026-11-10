@@ -106,3 +106,15 @@ El aviso de «guardar contraseña» no sale en un navegador automatizado: eso se
 **GOTCHA:** con ShadyDOM, `document.querySelector` no encuentra los campos. ShadyDOM lo parchea para esconder los «shadow roots» emulados. Hay que usar CDP o los localizadores de Playwright.
 
 `authentik.js` (`completarLogin`) completa el login para todas estas pruebas, en uno o dos pasos.
+
+## Cargues masivos (`cargues.js`)
+
+Login real y los dos cargues hasta la **vista previa**, sin importar ni
+legalizar: productos (nuevo / actualiza / error, destino obligatorio del stock
+inicial, stock de un existente que no se aplica) y Entradas de Mercancía
+(operación obligatoria, «queda en» por fila). Al final compara los conteos de
+Mongo: no debe cambiar ningún documento.
+
+```bash
+node cargues.js      # debe terminar en VERDE
+```

@@ -368,9 +368,11 @@ asegurar_npm() {
   [[ "${NATIVE_NPM_INSTALL:-1}" == "1" ]] || { fail "Dependencias npm desactualizadas en $directorio (NATIVE_NPM_INSTALL=0)"; return 1; }
   log "instalando dependencias npm en ${directorio##*/}"
   if [[ -f "$directorio/package-lock.json" ]]; then
-    (cd "$directorio" && npm ci --no-audit --no-fund) >>"$(log_file npm)" 2>&1
+    # --legacy-peer-deps: con React 19 varios paquetes declaran peers de React
+    # 18 y sin la bandera npm aborta con ERESOLVE (el frontend no arrancaba).
+    (cd "$directorio" && npm ci --legacy-peer-deps --no-audit --no-fund) >>"$(log_file npm)" 2>&1
   else
-    (cd "$directorio" && npm install --no-audit --no-fund) >>"$(log_file npm)" 2>&1
+    (cd "$directorio" && npm install --legacy-peer-deps --no-audit --no-fund) >>"$(log_file npm)" 2>&1
   fi || { fail "npm no pudo instalar dependencias en $directorio; revisa $(log_file npm)"; return 1; }
 }
 
