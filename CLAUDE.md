@@ -69,7 +69,7 @@ GLAMOUR/
 |---|---|
 | `client` | Tienda online: catálogo, órdenes propias, wishlist, reseñas |
 | `cashier` | POS de su sucursal: ventas y consulta de productos; el resto (caja, descuentos, cartera, anular…) según los permisos que se le marquen en POS → Cajeros |
-| `operator` | Encargado de UNA sucursal (la asignada): ve su stock, sus pedidos y sus ventas/reportes POS; ajusta stock y cambia el estado de pedidos de su sucursal. Puede PEDIR que se active un producto desactivado; solo se activa si un admin acepta la solicitud. Sin sucursal asignada no entra. No ve contabilidad, nómina, usuarios ni configuración |
+| `operator` | Encargado de UNA sucursal (la asignada): ve su stock, sus pedidos y sus ventas/reportes POS; ajusta stock y cambia el estado de pedidos de su sucursal. Puede PEDIR que se active un producto desactivado; solo se activa si un admin acepta la solicitud. En reportes, ventas POS y turnos de caja solo consulta los últimos 7 días (hoy y los 6 anteriores); lo anterior es del admin. Sin sucursal asignada no entra. No ve contabilidad, nómina, usuarios ni configuración |
 | `admin` | Todo: admin panel, contabilidad, usuarios, configuración |
 
 ## ⚠️ Reglas de Oro
