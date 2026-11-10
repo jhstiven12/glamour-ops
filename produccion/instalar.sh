@@ -580,7 +580,7 @@ paso_7() {
   secreto TELEMETRY_SALT "aleatorio_hex 32"
   # Cifra en la base las credenciales de caja (AES-256). Si se pierde, el POS
   # las vuelve a pedir a Authentik en el siguiente inicio de cada cajero.
-  secreto POS_CREDENTIAL_KEY "openssl rand -base64 32"
+  secreto POS_CREDENTIAL_KEY "aleatorio_hex 32"
   secreto AUTHENTIK_PG_PASSWORD "aleatorio_clave 40"
   secreto AUTHENTIK_SECRET_KEY "aleatorio_clave 60"
   secreto AUTHENTIK_BOOTSTRAP_PASSWORD "aleatorio_clave 24"
