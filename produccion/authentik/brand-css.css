@@ -509,3 +509,94 @@ img.pf-c-avatar {
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-thumb { background: rgba(230, 15, 118, 0.55); border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ══ Inicio de sesión: orden y aire del formulario ═══════════════════════
+   El formulario de identificación trae la casilla «Recuérdame» pegada al
+   correo. Se reordena solo con CSS (el HTML es de Authentik): correo,
+   contraseña, «Recuérdame» y el botón, con la casilla justo encima del botón.
+   `:has(.remember-me-switch)` limita todo esto al formulario de entrada; los
+   de registro y recuperación no se tocan. */
+form.pf-c-form:has(.remember-me-switch) {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+}
+/* El grupo del correo se disuelve para que su etiqueta, su campo y la casilla
+   pasen a ser hijos directos del formulario y se puedan ordenar.
+   Sin el combinador de hijo: Authentik escapa ese carácter al incrustar esta
+   hoja y la regla entera deja de valer. */
+.pf-c-form__group:has(.remember-me-switch) {
+  display: contents !important;
+}
+.pf-c-form__group:has(.remember-me-switch) .pf-c-form__label { order: 1; }
+.pf-c-form__group:has(.remember-me-switch) .pf-c-form-control { order: 2; }
+form.pf-c-form:has(.remember-me-switch) ak-form-element-messages { order: 2; }
+form.pf-c-form:has(.remember-me-switch) ak-flow-input-password { order: 3; margin-top: 18px !important; }
+.pf-c-form__group:has(.remember-me-switch) .remember-me-switch { order: 4; }
+form.pf-c-form:has(.remember-me-switch) .pf-c-form__group.pf-m-action { order: 5; margin-top: 6px !important; padding-top: 0 !important; }
+
+/* A quién se está entrando: venía en blanco sobre la tarjeta blanca. */
+form.pf-c-form p:first-child:not(.pf-c-form__helper-text) {
+  margin: 0 0 22px !important;
+  color: var(--glamour-gray) !important;
+  font-family: 'Inter', sans-serif !important;
+  font-size: 13.5px !important;
+  line-height: 1.5 !important;
+  text-align: center !important;
+}
+
+/* «Recuérdame»: una fila tocable, en texto normal, con casilla de marca. */
+.remember-me-switch {
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  align-self: flex-start !important;
+  min-height: 44px !important;
+  margin: 8px 0 0 !important;
+  padding: 0 6px 0 0 !important;
+  cursor: pointer !important;
+  -webkit-tap-highlight-color: transparent;
+}
+.remember-me-switch .pf-c-form__label,
+.remember-me-switch span {
+  margin: 0 !important;
+  color: var(--glamour-ink-2) !important;
+  font-family: 'Inter', sans-serif !important;
+  font-size: 13.5px !important;
+  font-weight: 500 !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  line-height: 1.3 !important;
+}
+.remember-me-switch input[type="checkbox"] {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  flex: 0 0 auto !important;
+  width: 20px !important;
+  height: 20px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1.5px solid #c5c8d0 !important;
+  border-radius: 6px !important;
+  background: #fff center / 13px 13px no-repeat !important;
+  box-shadow: 0 1px 2px rgba(17, 17, 24, 0.04) !important;
+  cursor: pointer !important;
+  position: static !important;
+  opacity: 1 !important;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease !important;
+}
+.remember-me-switch:hover input[type="checkbox"] { border-color: var(--glamour-pink) !important; }
+.remember-me-switch input[type="checkbox"]:checked {
+  border-color: var(--glamour-pink) !important;
+  background-color: var(--glamour-pink) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E") !important;
+}
+.remember-me-switch input[type="checkbox"]:focus-visible {
+  outline: none !important;
+  border-color: var(--glamour-pink) !important;
+  box-shadow: 0 0 0 4px rgba(230, 15, 118, 0.18) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .remember-me-switch input[type="checkbox"] { transition: none !important; }
+}
