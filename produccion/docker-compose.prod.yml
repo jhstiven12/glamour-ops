@@ -189,6 +189,8 @@ services:
     volumes:
       - ./authentik/media:/media:z
       - ./authentik/custom-templates:/templates:ro,z
+      # Traducciones que el catálogo oficial en español no trae (ver el .po).
+      - ./authentik/locale-extra:/authentik/stages/identification/locale:ro,z
     depends_on:
       authentik-postgres:
         condition: service_healthy

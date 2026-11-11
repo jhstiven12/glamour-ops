@@ -1,0 +1,19 @@
+# Traducciones que el catálogo oficial en español de Authentik no trae.
+#
+# Se monta como catálogo de la app `authentik.stages.identification`
+# (/authentik/stages/identification/locale), NO sobre el catálogo oficial
+# (/locale): Django consulta primero el oficial y solo cae aquí para lo que
+# allí falta. Así no queda atado a una versión de Authentik, y si un día la
+# traducción oficial llega, gana la oficial.
+#
+# Tras editar:  msgfmt django.po -o django.mo   (y reiniciar authentik-server)
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: es\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: authentik/stages/identification/stage.py
+msgid "Failed to authenticate."
+msgstr "Correo o contraseña incorrectos."
