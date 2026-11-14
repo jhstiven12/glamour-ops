@@ -663,8 +663,21 @@ paso_8() {
   esperar "Authentik listo" 90 sano glamour-authentik-server
 }
 
+# El admin base solo sirve para el primer acceso. Si ya hay otro administrador
+# activo y el base no está, es que la persona dueña lo borró: no se recrea.
+# Ante cualquier duda (Mongo sin responder, base vacía) se crea, como siempre.
+conservar_admin_base() {
+  local otros base
+  otros=$(mongo_admin --eval "db.getSiblingDB('glamour').users.countDocuments({role: 'admin', active: true, email: {\$ne: 'svc-pos-backend@glamour.internal'}, externalId: {\$ne: '${ADMIN_USUARIO}'}})" 2>/dev/null) || return 0
+  base=$(mongo_admin --eval "db.getSiblingDB('glamour').users.countDocuments({externalId: '${ADMIN_USUARIO}'})" 2>/dev/null) || return 0
+  [[ "$otros" =~ ^[0-9]+$ && "$base" =~ ^[0-9]+$ ]] || return 0
+  (( otros == 0 || base > 0 ))
+}
+
 paso_9() {
   cargar_datos; cargar_secretos
+  CREAR_ADMIN_BASE=1
+  conservar_admin_base || CREAR_ADMIN_BASE=0
   mkdir -p "$GENERADO"
   local salida="$GENERADO/authentik-secretos.env"
   # Corre en un contenedor de la red del stack: Authentik no publica puertos.
@@ -683,7 +696,11 @@ paso_9() {
     poner_var "$SECRETOS" "$clave" "$(leer_var "$salida" "$clave")"
   done
   rm -f "$salida"
-  ok "apps, grupos, marca y admin base ($ADMIN_EMAIL) en Authentik"
+  if [[ "$CREAR_ADMIN_BASE" == 1 ]]; then
+    ok "apps, grupos, marca y admin base ($ADMIN_EMAIL) en Authentik"
+  else
+    ok "apps, grupos y marca en Authentik (admin base omitido: ya hay otros administradores)"
+  fi
   cuentas_de_servicio
 }
 
@@ -694,7 +711,8 @@ configurar_authentik() {
     -e AUTHENTIK_TOKEN="$AUTHENTIK_BOOTSTRAP_TOKEN" \
     -e ADMIN_URL="$URL_ADMIN" -e POS_URL="$URL_POS" -e STORE_URL="$URL_TIENDA" -e API_URL="$URL_API" \
     -e ADMIN_USUARIO="$ADMIN_USUARIO" -e ADMIN_EMAIL="$ADMIN_EMAIL" -e ADMIN_NOMBRE="$ADMIN_NOMBRE" \
-    -e ADMIN_PASSWORD="$ADMIN_PASSWORD" -e SALIDA=/salida/authentik-secretos.env \
+    -e ADMIN_PASSWORD="$ADMIN_PASSWORD" -e CREAR_ADMIN_BASE="${CREAR_ADMIN_BASE:-1}" \
+    -e SALIDA=/salida/authentik-secretos.env \
     python:3.12-alpine python /w/configurar_authentik.py >>"$LOG" 2>&1
 }
 
@@ -766,6 +784,9 @@ paso_12() {
   cargar_datos; cargar_secretos
   # Admin base: externalId = username porque los providers usan
   # sub_mode=user_username (el `sub` del token es el username).
+  if ! conservar_admin_base; then
+    ok "admin base omitido en MongoDB: ya hay otros administradores"
+  else
   mongo_admin --eval "
     const g = db.getSiblingDB('glamour');
     const ahora = new Date();
@@ -776,6 +797,7 @@ paso_12() {
       { upsert: true });
   " >>"$LOG" 2>&1 || fallar "no se creó el admin en MongoDB"
   ok "admin base en MongoDB (externalId=$ADMIN_USUARIO, role=admin)"
+  fi
 
   # Identidad técnica del backend POS: su token client_credentials trae un
   # `sub` que la API busca en users. No es una persona y no inicia sesión.

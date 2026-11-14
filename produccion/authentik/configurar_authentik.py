@@ -17,6 +17,8 @@ Variables (las exporta instalar.sh):
   AUTHENTIK_TOKEN    token de API (AUTHENTIK_BOOTSTRAP_TOKEN)
   ADMIN_URL, POS_URL, STORE_URL, API_URL   URLs públicas https sin barra final
   ADMIN_USUARIO, ADMIN_EMAIL, ADMIN_NOMBRE, ADMIN_PASSWORD
+  CREAR_ADMIN_BASE   "0" = no crear ni tocar el admin base (instalar.sh lo
+                     manda cuando ya hay otros administradores)
   SALIDA             archivo donde escribir los secretos de los providers (600)
 
 Los client_secret se regeneran en cada ejecución: instalar.sh siempre vuelve a
@@ -435,13 +437,19 @@ def make_user(username, name, email, group_pks_for_user, attributes, password):
 # El login de Authentik es por correo (identification stage más abajo); el
 # username es el `sub` (sub_mode=user_username) y por tanto el externalId del
 # admin en MongoDB.
-u_admin, c = make_user(
-    ADMIN_USUARIO, ADMIN_NOMBRE, ADMIN_EMAIL,
-    [group_pks["admin"]],
-    {},
-    ADMIN_PASSWORD,
-)
-print(f"  {ADMIN_USUARIO} (uid={u_admin['pk']}) ({'created' if c else 'updated'})")
+# El admin base es solo para el primer acceso: cuando ya hay administradores
+# reales y la persona dueña lo borró, repetir la instalación no lo revive.
+if os.environ.get("CREAR_ADMIN_BASE", "1") == "0":
+    u_admin = {"pk": ""}
+    print(f"  {ADMIN_USUARIO} omitido: ya hay otros administradores")
+else:
+    u_admin, c = make_user(
+        ADMIN_USUARIO, ADMIN_NOMBRE, ADMIN_EMAIL,
+        [group_pks["admin"]],
+        {},
+        ADMIN_PASSWORD,
+    )
+    print(f"  {ADMIN_USUARIO} (uid={u_admin['pk']}) ({'created' if c else 'updated'})")
 
 # ── Brand customization (GLAMOUR look & feel para flow pages) ────────────────
 # Authentik renderiza login y enrollment con PatternFly. branding_custom_css

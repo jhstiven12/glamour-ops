@@ -10,8 +10,10 @@ Crea o reutiliza (idempotente):
 1. glamour-consulta-identidades → AUTHENTIK_TOKEN
    Alta y consulta de usuarios cuando el admin crea clientes, operadores o
    cajeros desde el panel. Mínimo privilegio (glamour-go/docs/
-   sub-automatico-authentik.md): crear y ver usuarios en global; ver los
-   providers glamour-api/glamour-pos y los grupos de rol. NO es superusuario.
+   sub-automatico-authentik.md): crear y ver usuarios y fijarles la
+   contraseña (el panel la pide al crear operadores y administradores;
+   Authentik solo la acepta por /set_password/) en global; ver los providers
+   glamour-api/glamour-pos y los grupos de rol. NO es superusuario.
 
 2. glamour-pos-provisioner → AUTHENTIK_TOKEN_POS
    Emite las contraseñas de aplicación del PIN de caja. Authentik solo deja
@@ -70,7 +72,7 @@ if grupo_consulta.is_superuser:
     grupo_consulta.is_superuser = False
     grupo_consulta.save()
 rol, _ = Role.objects.get_or_create(name="glamour-consulta-identidades")
-rol.assign_permission("authentik_core.add_user", "authentik_core.view_user")
+rol.assign_permission("authentik_core.add_user", "authentik_core.view_user", "authentik_core.reset_user_password")
 for nombre in ("glamour-api", "glamour-pos"):
     proveedor = OAuth2Provider.objects.filter(name=nombre).first()
     if proveedor is None:

@@ -62,9 +62,9 @@ Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). La
 
 ### Versión a instalar
 
-El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La API usa **`v1.14.0-stable`**; el admin, **`v1.12.0-stable`**; el POS, **`v1.6.0-stable`**; la tienda, **`v1.3.0-stable`**. `.env.prod.example` fija estas referencias.
+El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La API usa **`v1.14.1-stable`**; el admin, **`v1.12.0-stable`**; el POS, **`v1.6.0-stable`**; la tienda, **`v1.3.0-stable`**. `.env.prod.example` fija estas referencias.
 
-- `glamour-ops`, donde vive este instalador, va en **`v1.16.0-stable`**. Se usa con `git -C ops checkout v1.16.0-stable` después de clonarlo (§3).
+- `glamour-ops`, donde vive este instalador, va en **`v1.16.1-stable`**. Se usa con `git -C ops checkout v1.16.1-stable` después de clonarlo (§3).
 - Si más adelante se quiere desplegar otra versión, basta cambiar las `REF_*` de `datos.env`.
 - La API necesita los interruptores `PAGOS_ONLINE`/`CORREO`, incluidos desde `v1.0.0-stable`. Sin ellos no arranca en producción, porque exige Wompi y SMTP.
 
@@ -77,7 +77,7 @@ cd /opt/glamour
 export GITHUB_TOKEN=<token de solo lectura>          # no se guarda en disco
 git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/jhstiven12/glamour-ops.git" ops
 git -C ops remote set-url origin https://github.com/jhstiven12/glamour-ops.git
-git -C ops checkout -q v1.16.0-stable      # instalador para cualquier proveedor
+git -C ops checkout -q v1.16.1-stable      # instalador para cualquier proveedor
 
 cd ops/produccion
 cp .env.prod.example datos.env
@@ -99,7 +99,7 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 | 6 | MongoDB nativo en Ubuntu/Oracle x86_64 o imagen oficial `mongo:8.0` en Oracle Linux ARM64; replica set `rs0`, autenticación y keyFile | "base glamour: 0 colecciones" |
 | 7 | Genera todos los secretos (`ops/produccion/.env`) y `/root/glamour-credenciales.txt` | Permisos `600` |
 | 8 | Levanta Authentik y espera a que esté sano (2 a 5 min la primera vez) | — |
-| 9 | Configura Authentik: apps, grupos, marca, registro de clientes, **solo el admin base** y las 2 cuentas de servicio | "cuentas de servicio: …" |
+| 9 | Configura Authentik: apps, grupos, marca, registro de clientes, **solo el admin base** (se omite, aquí y en el paso 12, si ya hay otros administradores y la persona dueña lo borró) y las 2 cuentas de servicio | "cuentas de servicio: …" |
 | 10 | Levanta Caddy y espera el certificado HTTPS de `auth.<dominio>` | Si se queda esperando, ver §9 |
 | 11 | Genera el `kong.yml` de producción, sincroniza las claves JWKS, compila las 4 imágenes **una por una** y levanta todo | Los contenedores quedan *healthy* |
 | 12 | MongoDB: documento del admin base y de la identidad técnica del POS; reindexa Meili | — |
