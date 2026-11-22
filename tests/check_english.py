@@ -79,7 +79,7 @@ SH_DECL = [
 ]
 CSS_NAMES = re.compile(r"(?:\.|--)(-?[A-Za-z_][\w-]*)")
 TEST_TITLE = re.compile(r"(?:\b(?:describe|it|test)(?:\.\w+)*|\bt\.Run|\bb\.Run)\(\s*$")
-LOG_CALL = re.compile(r"\.(?:Msg|Msgf)\(\s*$")
+LOG_CALL = re.compile(r"\.\s*(?:Msg|Msgf)\(\s*$")
 
 
 def plain(text):

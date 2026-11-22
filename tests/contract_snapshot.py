@@ -35,7 +35,7 @@ JS_EXTS = {".js", ".jsx", ".mjs"}
 GO_TAG = re.compile(r'\b(json|bson|form|query|param|validate):"([^"]*)"')
 GO_ROUTE = re.compile(r'\.(Get|Post|Put|Patch|Delete|Head|Options|All|Group)\(\s*$')
 GO_INTERNAL_OUTPUT = re.compile(
-    r'(?:\.(?:Msg|Msgf|Str|Strs|Int|Int64|Uint|Uint64|Bool|Dur|Time|Float64|Interface|Any|Stringer|Bytes|Hex|RawJSON|AnErr)'
+    r'(?:\.\s*(?:Msg|Msgf|Str|Strs|Int|Int64|Uint|Uint64|Bool|Dur|Time|Float64|Interface|Any|Stringer|Bytes|Hex|RawJSON|AnErr)'
     r'|fmt\.F?[Pp]rint(?:f|ln)?|log\.\w+|flag\.\w+)\((?:[^()"]|"")*$'
 )
 JS_IGNORED_CONTEXT = re.compile(
