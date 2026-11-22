@@ -1,0 +1,1 @@
+# Extra known technical words found while migrating storefront-next. One lowercase word per line. Never Spanish.

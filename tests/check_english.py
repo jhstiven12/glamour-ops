@@ -49,6 +49,8 @@ def _wordlist(name):
 
 ENGLISH = _wordlist("english-vocab.txt")
 KNOWN = _wordlist("known-words.txt")
+for _extra in sorted((HERE / "known-words.d").glob("*.txt")):
+    KNOWN |= _wordlist(f"known-words.d/{_extra.name}")
 STOPWORDS = {
     "el", "la", "los", "las", "del", "que", "para", "con", "una", "por", "se", "al", "en", "lo", "su",
     "como", "pero", "cuando", "sin", "ya", "esta", "este", "son", "hay", "cada", "desde", "hasta",
