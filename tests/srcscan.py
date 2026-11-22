@@ -80,10 +80,21 @@ def _scan_c(text, line_comments, escapes_in_backticks):
             flush()
             out.append(("string", text[i + 1:j]))
             i = j + 1 if j < n and text[j] == c else j
+        elif c == "/" and escapes_in_backticks and line_comments and _regex_end(text, i, _previous_significant(text, i)):
+            end = _regex_end(text, i, _previous_significant(text, i))
+            buf.append(text[i:end])
+            i = end
+        elif c == "`" and escapes_in_backticks:
+            end, static, expressions = _template(text, i)
+            flush()
+            out.append(("string", static))
+            for expression in expressions:
+                out.extend(_scan_c(expression, line_comments, escapes_in_backticks))
+            i = end
         elif c == "`":
             j = i + 1
             while j < n and text[j] != "`":
-                j += 2 if escapes_in_backticks and text[j] == "\\" else 1
+                j += 1
             j = min(j, n)
             flush()
             out.append(("string", text[i + 1:j]))
@@ -96,6 +107,80 @@ def _scan_c(text, line_comments, escapes_in_backticks):
             i += 1
     flush()
     return out
+
+
+def _regex_end(text, i, previous):
+    """If a JS regex literal starts at text[i] ('/'), return the index after it."""
+    if not previous or previous not in "(,=:[!&|?{;":
+        return None
+    j, n, in_class = i + 1, len(text), False
+    while j < n and text[j] != "\n":
+        ch = text[j]
+        if ch == "\\":
+            j += 2
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            return j + 1
+        j += 1
+    return None
+
+
+def _previous_significant(text, i):
+    j = i - 1
+    while j >= 0 and text[j] in " \t":
+        j -= 1
+    return text[j] if j >= 0 else ""
+
+
+def _template(text, start):
+    """Parse a JS template literal opening at `start`.
+
+    Returns (index after the closing backtick, static text with every
+    interpolation reduced to ${}, list of interpolated expression sources).
+    The expressions are code: they are scanned on their own so identifiers in
+    them are not frozen as literal text, while strings inside them still are.
+    """
+    n, i = len(text), start + 1
+    static, expressions = [], []
+    while i < n and text[i] != "`":
+        if text[i] == "\\":
+            static.append(text[i:i + 2])
+            i += 2
+        elif text[i:i + 2] == "${":
+            j, depth = i + 2, 1
+            while j < n and depth:
+                ch = text[j]
+                if ch == "\\":
+                    j += 2
+                    continue
+                if ch == "`":
+                    j = _template(text, j)[0]
+                    continue
+                if ch == "/" and text[j + 1:j + 2] not in ("/", "*"):
+                    end = _regex_end(text, j, _previous_significant(text, j))
+                    if end:
+                        j = end
+                        continue
+                if ch in "\"'":
+                    k = j + 1
+                    while k < n and text[k] != ch and text[k] != "\n":
+                        k += 2 if text[k] == "\\" else 1
+                    j = min(k + 1, n)
+                    continue
+                depth += ch == "{"
+                depth -= ch == "}"
+                j += 1
+            expressions.append(text[i + 2:j - 1] if depth == 0 else text[i + 2:j])
+            static.append("${}")
+            i = j
+        else:
+            static.append(text[i])
+            i += 1
+    return min(i + 1, n), "".join(static), expressions
 
 
 def _scan_hash(text, python):

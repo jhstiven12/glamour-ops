@@ -1,1 +1,13 @@
 # Extra known technical words found while migrating pos-frontend. One lowercase word per line. Never Spanish.
+keymap
+iframe
+devtools
+debounce
+debounced
+eslint
+postcss
+vitest
+keycap
+unassign
+screenshot
+luminance

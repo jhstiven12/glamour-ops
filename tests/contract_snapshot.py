@@ -21,7 +21,10 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from srcscan import ROOT, code_only, is_test, read, scan, strings_with_context, walk
+import srcscan
+from srcscan import code_only, is_test, read, scan, strings_with_context, walk
+
+ROOT = srcscan.ROOT
 
 BASELINE = Path(__file__).resolve().parent / "snapshots" / "contracts"
 
@@ -33,12 +36,16 @@ GO_TAG = re.compile(r'\b(json|bson|form|query|param|validate):"([^"]*)"')
 GO_ROUTE = re.compile(r'\.(Get|Post|Put|Patch|Delete|Head|Options|All|Group)\(\s*$')
 GO_INTERNAL_OUTPUT = re.compile(
     r'(?:\.(?:Msg|Msgf|Str|Strs|Int|Int64|Uint|Uint64|Bool|Dur|Time|Float64|Interface|Any|Stringer|Bytes|Hex|RawJSON|AnErr)'
-    r'|fmt\.F?[Pp]rint(?:f|ln)?|log\.\w+|flag\.\w+)\([^()"]*$'
+    r'|fmt\.F?[Pp]rint(?:f|ln)?|log\.\w+|flag\.\w+)\((?:[^()"]|"")*$'
 )
 JS_IGNORED_CONTEXT = re.compile(
     r'(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*|\bconsole\.\w+\([^()"]*|\bvi\.mock\(\s*)$'
 )
-JSX_TEXT = re.compile(r'(?:<[A-Za-z/][^<>]*>|\})([^<>{}]+)(?=</|<[A-Za-z]|\{)')
+JSX_TEXT = re.compile(r'(?:<[A-Za-z/][^<>]*>([^<>{}]+)(?=</|<[A-Za-z]|\{)|\}([^<>{}]+)(?=</))')
+JSX_CODE = re.compile(
+    r"[=;|&]|\)\s*$|^\s*[)\]]|[(,]\s*$|\s[?:]\s*$"
+    r"|^\s*(?:return|export|import|const|let|var|function|class|if|else|case|default|async|await|new|throw)\b"
+)
 
 
 def render(counter):
@@ -70,9 +77,9 @@ def snapshot_js(repo):
         for tail, value in strings_with_context(tokens):
             if value and not JS_IGNORED_CONTEXT.search(tail):
                 literals[value] += 1
-        for text in JSX_TEXT.findall(code_only(tokens)):
-            text = " ".join(text.split())
-            if re.search(r"[A-Za-zÀ-ÿ]{2}", text) and not re.search(r"[=;|&]|\)\s*$|^\s*[)\]]", text):
+        for after_tag, after_brace in JSX_TEXT.findall(code_only(tokens)):
+            text = " ".join((after_tag or after_brace).split())
+            if re.search(r"[A-Za-zÀ-ÿ]{2}", text) and not JSX_CODE.search(text):
                 jsx[text] += 1
     return {"strings": literals, "jsx-text": jsx}
 
@@ -92,7 +99,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--update", action="store_true", help="rewrite the baseline")
     parser.add_argument("--only", nargs="+", choices=GO_REPOS + JS_REPOS, help="limit to these repos")
+    parser.add_argument("--root", help="scan this folder instead of the GLAMOUR root (e.g. worktrees of main)")
     args = parser.parse_args()
+    if args.root:
+        global ROOT
+        ROOT = Path(args.root).resolve()
 
     files = build(args.only or GO_REPOS + JS_REPOS)
 
