@@ -79,6 +79,11 @@ Rules:
 | revertir / reversión | reverse / reversal | |
 | aprobar / rechazar / verificar | approve / reject / verify | |
 | eventos pendientes | pending events | outbox |
+| liquidar (un turno) | settle | |
+| etiquetadora | label printer | |
+| agente de impresión | print agent | |
+| emparejar | pair | |
+| tono (estilo visual de un componente) | tone | a product's tono is shade |
 
 ## Generic
 
