@@ -13,6 +13,11 @@ Usage (from anywhere):
   ops/tests/contract_snapshot.py            compare against the baseline, exit 1 on any diff
   ops/tests/contract_snapshot.py --update   rewrite the baseline (only when a change is intended)
   ops/tests/contract_snapshot.py --only glamour-go admin-panel
+
+CSS class and custom-property names live inside string literals. To rename them,
+list every old and new token in snapshots/css-renames/<repo>.tsv (`old<TAB>new`):
+the baseline is compared as if exactly those tokens had been renamed, so any
+other change to a string still shows up.
 """
 import argparse
 import difflib
@@ -46,6 +51,34 @@ JSX_CODE = re.compile(
     r"[=;|&]|\"\"|\)\s*$|^\s*[)\]]|[(,]\s*$|\s[?:]\s*$"
     r"|^\s*(?:return|export|import|const|let|var|function|class|if|else|case|default|async|await|new|throw)\b"
 )
+
+
+CSS_RENAMES = Path(__file__).resolve().parent / "snapshots" / "css-renames"
+CSS_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+def css_renames(repo):
+    """Approved CSS class / custom-property renames for a repo: {old token: new token}."""
+    path = CSS_RENAMES / f"{repo}.tsv"
+    if not path.exists():
+        return {}
+    pairs = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#")[0].split()
+        if len(line) == 2:
+            pairs[line[0]] = line[1]
+    return pairs
+
+
+def apply_css_renames(content, renames):
+    """Rewrite a baseline file as if the approved CSS tokens had been renamed."""
+    if not renames:
+        return content
+    counter = Counter()
+    for line in content.splitlines():
+        count, value = line.split("\t", 1)
+        counter[CSS_TOKEN.sub(lambda m: renames.get(m.group(0), m.group(0)), value)] += int(count)
+    return "".join(f"{count}\t{value}\n" for value, count in sorted(counter.items()))
 
 
 def render(counter):
@@ -122,6 +155,8 @@ def main():
             changed += 1
             continue
         old = target.read_text(encoding="utf-8")
+        if name.endswith(".strings.txt"):
+            old = apply_css_renames(old, css_renames(name.split(".")[0]))
         if old == content:
             print(f"ok       {name}")
             continue

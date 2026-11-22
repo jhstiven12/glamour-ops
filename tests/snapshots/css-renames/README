@@ -1,0 +1,2 @@
+# Approved CSS token renames, one per line: old<TAB>new. Tokens are whole class or custom-property names
+# exactly as they appear in strings (e.g. adm-aviso-venta, text-atenuado, --pos-nav-activo).
