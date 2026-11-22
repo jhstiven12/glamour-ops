@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 SKIP_DIRS = {
-    "node_modules", "dist", ".next", "vendor", ".git", "_archived", "uploads",
+    "node_modules", "dist", ".next", "vendor", ".git", "_archived",
     "coverage", "build", ".agents", "bin", "__pycache__", ".vite", "generado",
     "snapshots", "migraciones", "migrations", "logs", "media", "certs",
 }
@@ -36,7 +36,8 @@ def walk(base, exts):
             if entry.is_symlink():
                 continue
             if entry.is_dir():
-                if entry.name not in SKIP_DIRS:
+                top_level_assets = current == base and entry.name == "uploads"
+                if entry.name not in SKIP_DIRS and not top_level_assets:
                     stack.append(entry)
             elif entry.suffix in exts:
                 yield entry

@@ -1,8 +1,8 @@
 {
   "glamour-go": {
-    "paths": 138,
-    "identifiers": 6503,
-    "comments": 5961,
+    "paths": 131,
+    "identifiers": 6419,
+    "comments": 5858,
     "test-names": 10,
     "logs": 78,
     "docs": 5
@@ -41,7 +41,7 @@
   },
   "print-agent": {
     "paths": 30,
-    "identifiers": 1641,
+    "identifiers": 1640,
     "comments": 733,
     "test-names": 0,
     "logs": 14,
