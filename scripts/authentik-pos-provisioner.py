@@ -1,83 +1,83 @@
-"""Crea en Authentik la cuenta de servicio que emite los PIN del POS.
+"""Creates in Authentik the service account that issues the POS PINs.
 
-POR QUÉ EXISTE
---------------
-El PIN que el cajero teclea en la caja no es una credencial de Authentik: el
-backend lo traduce a una "contraseña de aplicación" (App password Token) del
-cajero y la canjea por un JWT con grant_type=password.
+WHY IT EXISTS
+-------------
+The PIN the cashier types at the register is not an Authentik credential: the
+backend translates it into an "app password" (App password Token) of the
+cashier and exchanges it for a JWT with grant_type=password.
 
-Authentik solo deja crear un token A NOMBRE DE OTRO USUARIO si quien llama es
-superusuario — `authentik/core/api/tokens.py::TokenViewSet.perform_create`
-reasigna el token a `request.user` para cualquier otra cuenta, sin avisar. No
-hay permiso RBAC que lo habilite. Por eso el aprovisionamiento de PINes usa una
-cuenta de servicio propia y separada de `glamour-consulta-identidades` (que se
-queda solo con add_user/view_user), y su token vive únicamente en el backend
-POS, en AUTHENTIK_TOKEN_POS.
+Authentik only allows creating a token ON BEHALF OF ANOTHER USER if the caller is
+a superuser — `authentik/core/api/tokens.py::TokenViewSet.perform_create`
+reassigns the token to `request.user` for any other account, without warning.
+There is no RBAC permission that enables it. That is why PIN provisioning uses a
+dedicated service account, separate from `glamour-consulta-identidades` (which
+keeps only add_user/view_user), and its token lives only in the POS backend,
+in AUTHENTIK_TOKEN_POS.
 
-CÓMO SE EJECUTA (dev, Authentik en Docker)
-------------------------------------------
+HOW TO RUN IT (dev, Authentik in Docker)
+----------------------------------------
     docker cp ops/scripts/authentik-pos-provisioner.py authpoc-server:/tmp/p.py
     docker exec authpoc-server ak shell -c "exec(open('/tmp/p.py').read())"
-    docker exec authpoc-server cat /tmp/pos-provisioner.key   # → el token
+    docker exec authpoc-server cat /tmp/pos-provisioner.key   # → the token
 
-Luego, en glamour-go/.env:
+Then, in glamour-go/.env:
 
-    AUTHENTIK_TOKEN_POS=<el token impreso>
+    AUTHENTIK_TOKEN_POS=<the printed token>
 
-y se reinicia glamour-pos. Sin esa variable el backend usa AUTHENTIK_TOKEN, que
-no es superusuario: guardar un PIN falla con un mensaje explícito en vez de
-dejar un PIN que nunca serviría.
+and restart glamour-pos. Without that variable the backend uses AUTHENTIK_TOKEN,
+which is not a superuser: saving a PIN fails with an explicit message instead of
+leaving a PIN that would never work.
 
-En producción el equivalente por UI es: Directory → Users → Create service
-account `glamour-pos-provisioner`, agregarlo a un grupo con "Is superuser",
-crear un token de intent API no expirante y copiarlo a AUTHENTIK_TOKEN_POS.
+In production the UI equivalent is: Directory → Users → Create service
+account `glamour-pos-provisioner`, add it to a group with "Is superuser",
+create a non-expiring API intent token and copy it to AUTHENTIK_TOKEN_POS.
 """
 
 from authentik.core.models import Group, Token, TokenIntents, User, UserTypes
 
-USUARIO = "glamour-pos-provisioner"
-GRUPO = "glamour-pos-provisioner"
-IDENTIFICADOR_TOKEN = "glamour-pos-provisioner-api"
-RUTA_CLAVE = "/tmp/pos-provisioner.key"
+USERNAME = "glamour-pos-provisioner"
+GROUP = "glamour-pos-provisioner"
+TOKEN_IDENTIFIER = "glamour-pos-provisioner-api"
+KEY_PATH = "/tmp/pos-provisioner.key"
 
-cuenta = User.objects.filter(username=USUARIO).first()
-if cuenta is None:
-    cuenta = User.objects.create(
-        username=USUARIO,
+account = User.objects.filter(username=USERNAME).first()
+if account is None:
+    account = User.objects.create(
+        username=USERNAME,
         name="Aprovisionamiento de PIN del POS (GLAMOUR)",
         path="users/glamour",
         type=UserTypes.INTERNAL_SERVICE_ACCOUNT,
         attributes={"goauthentik.io/user/service-account": True},
     )
-    print("cuenta de servicio creada")
+    print("service account created")
 else:
-    print("cuenta de servicio ya existía")
+    print("service account already existed")
 
-grupo, creado = Group.objects.get_or_create(name=GRUPO, defaults={"is_superuser": True})
-if not grupo.is_superuser:
-    grupo.is_superuser = True
-    grupo.save()
-cuenta.ak_groups.add(grupo)
-cuenta.save()
-print(f"grupo superusuario {'creado' if creado else 'reutilizado'}: {grupo.name}")
+group, created = Group.objects.get_or_create(name=GROUP, defaults={"is_superuser": True})
+if not group.is_superuser:
+    group.is_superuser = True
+    group.save()
+account.ak_groups.add(group)
+account.save()
+print(f"superuser group {'created' if created else 'reused'}: {group.name}")
 
-token = Token.objects.filter(identifier=IDENTIFICADOR_TOKEN).first()
+token = Token.objects.filter(identifier=TOKEN_IDENTIFIER).first()
 if token is None:
     token = Token.objects.create(
-        identifier=IDENTIFICADOR_TOKEN,
-        user=cuenta,
+        identifier=TOKEN_IDENTIFIER,
+        user=account,
         intent=TokenIntents.INTENT_API,
         description="Emite las contrasenas de aplicacion del PIN del POS",
         expiring=False,
     )
-    print("token de API creado")
+    print("API token created")
 else:
-    token.user = cuenta
+    token.user = account
     token.expiring = False
     token.save()
-    print("token de API reutilizado")
+    print("API token reused")
 
-print("es superusuario:", cuenta.is_superuser)
-with open(RUTA_CLAVE, "w", encoding="utf-8") as destino:
-    destino.write(token.key)
-print(f"clave escrita en {RUTA_CLAVE} (leerla con: docker exec <contenedor> cat {RUTA_CLAVE})")
+print("is superuser:", account.is_superuser)
+with open(KEY_PATH, "w", encoding="utf-8") as target:
+    target.write(token.key)
+print(f"key written to {KEY_PATH} (read it with: docker exec <container> cat {KEY_PATH})")

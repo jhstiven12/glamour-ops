@@ -112,7 +112,7 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 - Nada más: sin productos, sucursales, cajeros, ventas, pedidos ni cupones.
 - En Authentik: `akadmin` (superusuario de mantenimiento), el admin base y las cuentas de servicio `glamour-consulta-identidades` y `glamour-pos-provisioner`.
 
-**Nunca ejecutes** `go run ./cmd/seed-data`, `seed_demo_data.py`, `seed_bancos_prueba.py`, `auth-poc/bootstrap.py` ni `provision_cashiers.py` en producción: crean datos y usuarios de prueba.
+**Nunca ejecutes** `go run ./cmd/seed-data`, `seed_demo_data.py`, `seed_test_banks.py`, `auth-poc/bootstrap.py` ni `provision_cashiers.py` en producción: crean datos y usuarios de prueba.
 
 ## 4. Verificación manual (antes de entregar)
 

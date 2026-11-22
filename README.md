@@ -39,7 +39,7 @@ ops/
 └── 📂 scripts/
     ├── seed_product_images.js      # mongosh: imágenes Unsplash por categoría
     ├── migrate_legacy_stockmovements.js
-    ├── gen-plantilla-cargue.mjs    # Plantilla Excel para carga de inventario
+    ├── gen-inventory-load-template.mjs # Plantilla Excel para carga de inventario
     └── bench/                      # Scripts de benchmark
 ```
 

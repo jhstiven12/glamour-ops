@@ -1,6 +1,6 @@
-// Genera la plantilla .xlsx de "Carga de Saldo Inicial de Inventario".
-// Usa exceljs del admin-panel. Produce 2 hojas de cargue (única y mixta) +
-// instrucciones + sucursales de referencia.
+// Generates the .xlsx template for the "opening inventory balance load".
+// Uses the admin-panel's exceljs. Produces 2 load sheets (single and mixed) +
+// instructions + reference branches.
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const ExcelJS = require('/home/johanhome/Documents/GLAMOUR/admin-panel/node_modules/exceljs/excel.js');
@@ -17,7 +17,7 @@ function styleHeader(row) {
   row.height = 22;
 }
 
-// ── Hoja 1: Cargue (sucursal única) ──
+// ── Sheet 1: Cargue (single branch) ──
 const s1 = wb.addWorksheet('Cargue');
 s1.columns = [
   { header: 'sku', key: 'sku', width: 16 },
@@ -33,7 +33,7 @@ s1.addRow({ sku: 'LAB-001', cantidad: 24, costoUnitario: 9000, ubicacion: 'A-01'
 s1.addRow({ sku: 'PER-010', cantidad: 6, costoUnitario: 38000, ubicacion: 'B-03', lote: '', vencimiento: '', tono: '' });
 s1.addRow({ sku: 'SOM-005', cantidad: 10, costoUnitario: 15000, ubicacion: '', lote: '', vencimiento: '', tono: 'Bronce' });
 
-// ── Hoja 2: Cargue mixto (columna sucursal) ──
+// ── Sheet 2: mixed load (branch column) ──
 const s2 = wb.addWorksheet('Cargue_Mixto');
 s2.columns = [
   { header: 'sucursal', key: 'sucursal', width: 14 },
@@ -50,7 +50,7 @@ s2.addRow({ sucursal: 'centro', sku: 'LAB-001', cantidad: 20, costoUnitario: 900
 s2.addRow({ sucursal: 'norte', sku: 'LAB-001', cantidad: 4, costoUnitario: 9000, ubicacion: 'A-01' });
 s2.addRow({ sucursal: 'norte', sku: 'PER-010', cantidad: 6, costoUnitario: 38000 });
 
-// ── Hoja 3: Instrucciones ──
+// ── Sheet 3: Instructions ──
 const s3 = wb.addWorksheet('Instrucciones');
 s3.getColumn(1).width = 100;
 const ins = [
@@ -81,7 +81,7 @@ ins.forEach((t, i) => {
   if (t.endsWith(':')) cell.font = { bold: true };
 });
 
-// ── Hoja 4: Sucursales (referencia; reemplazar con las reales del negocio) ──
+// ── Sheet 4: Branches (reference; replace with the business's real ones) ──
 const s4 = wb.addWorksheet('Sucursales');
 s4.columns = [
   { header: 'slug', key: 'slug', width: 16 },
@@ -93,4 +93,4 @@ s4.addRow({ slug: 'norte', nombre: 'Sucursal Norte (ejemplo)' });
 
 const out = 'docs/plantillas/cargue-inventario-plantilla.xlsx';
 await wb.xlsx.writeFile(out);
-console.log('Plantilla generada:', out);
+console.log('Template generated:', out);
