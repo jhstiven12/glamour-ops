@@ -9,15 +9,15 @@
   },
   "admin-panel": {
     "paths": 0,
-    "identifiers": 969,
-    "comments": 3,
-    "test-names": 1,
+    "identifiers": 324,
+    "comments": 1,
+    "test-names": 0,
     "logs": 0,
     "docs": 0
   },
   "pos-frontend": {
     "paths": 0,
-    "identifiers": 246,
+    "identifiers": 141,
     "comments": 3,
     "test-names": 0,
     "logs": 0,
@@ -25,7 +25,7 @@
   },
   "storefront-next": {
     "paths": 1,
-    "identifiers": 71,
+    "identifiers": 20,
     "comments": 19,
     "test-names": 1,
     "logs": 0,
