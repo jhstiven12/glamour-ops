@@ -58,7 +58,7 @@ class Plan(unittest.TestCase):
         new_rows, _, already = self.plan([p], indexed={'123': 1})
         self.assertEqual((new_rows, already), ([], 1))
 
-    def test_its_own_productcode_is_not_a_conflict(self):
+    def test_its_own_product_code_is_not_a_conflict(self):
         p = product(1, 'A-1', barcodes=['A-1'])
         new_rows, skipped, _ = self.plan([p], codes={'A-1': {1}})
         self.assertEqual((len(new_rows), skipped), (1, []))

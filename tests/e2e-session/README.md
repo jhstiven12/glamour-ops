@@ -6,9 +6,9 @@ reportes de CSP. Usa el Chrome del sistema (`/usr/sbin/google-chrome`) en
 headless; las credenciales salen de `auth-poc/.poc-secrets.env`.
 
 ```bash
-cd ops/tests/e2e-sesion && npm install
-node sesion.js tienda
-node sesion.js admin
+cd ops/tests/e2e-session && npm install
+node session.js tienda
+node session.js admin
 ```
 
 Para ver la renovación sin esperar 10 min, bajar temporalmente la vida del
@@ -21,10 +21,10 @@ for n in ['glamour-store','glamour-admin-panel']:
 # … correr la prueba … y volver a minutes=10
 ```
 
-Qué debe salir: `renovación automática: sí`, `sesión viva` con 0 401,
-`revocaciones en Authentik=2` al cerrar sesión, 0 errores y 0 reportes CSP.
+Qué debe salir: `automatic renewal: yes`, `session alive` con 0 401,
+`revocations in Authentik=2` al cerrar sesión, 0 errores y 0 reportes CSP.
 
-## Caídas de sesión del admin (`caidas.js`)
+## Caídas de sesión del admin (`resilience.js`)
 
 Cada escenario entra de cero y comprueba si la sesión sobrevive a un evento
 real: recargar, reabrir el navegador con la sesión guardada, otra pestaña, un
@@ -33,15 +33,15 @@ la renovación automática), dos pestañas renovando a la vez y el aviso de
 «guardar el inicio de sesión». De control, un refresh revocado debe cerrarla.
 
 ```bash
-cd ops/tests/e2e-sesion && npm install
-node caidas.js                       # ~3 min, 12 escenarios
-node caidas.js dos_pestanas_renuevan # uno solo
+cd ops/tests/e2e-session && npm install
+node resilience.js                   # ~3 min, 12 escenarios
+node resilience.js dos_pestanas_renuevan # uno solo
 ```
 
-Todo debe salir en VERDE. El de dos pestañas informa cuántos canjes del refresh
+Todo debe salir en GREEN. El de dos pestañas informa cuántos canjes del refresh
 hubo: debe ser 1 (con 2, Authentik rechaza el segundo con invalid_grant).
 
-## Caídas de sesión de la tienda (`caidas-tienda.js`)
+## Caídas de sesión de la tienda (`resilience-store.js`)
 
 Lo mismo para el cliente de la tienda (:3000), con sus escenarios propios:
 reabrir el navegador u otra pestaña con el token vencido, volver de la
@@ -50,11 +50,11 @@ suspensión, la red caída al renovar, un 401 de la API (no debe pasar por
 todas) y una sesión guardada por la versión anterior en sessionStorage.
 
 ```bash
-node caidas-tienda.js                # ~3 min, 10 escenarios
+node resilience-store.js             # ~3 min, 10 escenarios
 ```
 
 
-## Redirecciones de sesión (`redirecciones.js`)
+## Redirecciones de sesión (`redirects.js`)
 
 Comprueba a dónde manda cada salto de sesión, con login real por Authentik:
 
@@ -64,8 +64,8 @@ Comprueba a dónde manda cada salto de sesión, con login real por Authentik:
 - «Ir al portal de identidad» (cambiar contraseña) abre una página que existe.
 
 ```bash
-node redirecciones.js                       # los 9 escenarios (~1,5 min)
-node redirecciones.js tienda_cerrar_sesion  # uno
+node redirects.js                           # los 9 escenarios (~1,5 min)
+node redirects.js tienda_cerrar_sesion      # uno
 ```
 
 El cierre de sesión depende de los flujos `glamour-cierre-admin` y
@@ -74,7 +74,7 @@ El cierre de sesión depende de los flujos `glamour-cierre-admin` y
 Los crean `auth-poc/bootstrap.py` (desarrollo) y
 `ops/produccion/authentik/configurar_authentik.py` (paso 9 de `instalar.sh`).
 
-## Nada horneado apunta a localhost (`../sin-localhost.sh`)
+## Nada horneado apunta a localhost (`../no-localhost.sh`)
 
 Construye admin, POS y tienda con los args del compose de producción y sin
 los `.env` locales, y lista toda URL a `localhost` o `127.0.0.1` que quede en
@@ -82,10 +82,10 @@ lo que descarga el navegador. Se exceptúa el agente de impresión, que sí corr
 en el equipo de la caja. Desde la raíz de GLAMOUR:
 
 ```bash
-ops/tests/sin-localhost.sh             # ~3 min; sale 1 si algo apunta a localhost
+ops/tests/no-localhost.sh              # ~3 min; sale 1 si algo apunta a localhost
 ```
 
-## Gestores de contraseñas (`credenciales.js`)
+## Gestores de contraseñas (`credentials.js`)
 
 Google, Apple y el gestor del navegador no guardaban ni rellenaban el login: el formulario de Authentik vivía en shadow DOM, que los gestores del celular no ven, y el correo y la contraseña iban en dos pantallas. Ahora:
 
@@ -93,7 +93,7 @@ Google, Apple y el gestor del navegador no guardaban ni rellenaban el login: el 
 - la identificación lleva la contraseña en la misma pantalla y **«Recuérdame en este dispositivo»**.
 
 ```bash
-node credenciales.js     # ~10 s
+node credentials.js      # ~10 s
 ```
 
 Comprueba lo que esos gestores necesitan, leyendo el DOM real por CDP:
@@ -105,9 +105,9 @@ El aviso de «guardar contraseña» no sale en un navegador automatizado: eso se
 
 **GOTCHA:** con ShadyDOM, `document.querySelector` no encuentra los campos. ShadyDOM lo parchea para esconder los «shadow roots» emulados. Hay que usar CDP o los localizadores de Playwright.
 
-`authentik.js` (`completarLogin`) completa el login para todas estas pruebas, en uno o dos pasos.
+`authentik.js` (`completeLogin`) completa el login para todas estas pruebas, en uno o dos pasos.
 
-## Cargues masivos (`cargues.js`)
+## Cargues masivos (`bulk-imports.js`)
 
 Login real y los dos cargues hasta la **vista previa**, sin importar ni
 legalizar: productos (nuevo / actualiza / error, destino obligatorio del stock
@@ -116,5 +116,5 @@ inicial, stock de un existente que no se aplica) y Entradas de Mercancía
 Mongo: no debe cambiar ningún documento.
 
 ```bash
-node cargues.js      # debe terminar en VERDE
+node bulk-imports.js # debe terminar en GREEN
 ```

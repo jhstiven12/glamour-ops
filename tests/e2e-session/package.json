@@ -1,0 +1,12 @@
+{
+  "name": "glamour-e2e-session",
+  "private": true,
+  "description": "Real browser session test (OIDC login, renewal, logout with revocation, CSP)",
+  "scripts": {
+    "tienda": "node session.js tienda",
+    "admin": "node session.js admin"
+  },
+  "dependencies": {
+    "playwright-core": "1.56.1"
+  }
+}
