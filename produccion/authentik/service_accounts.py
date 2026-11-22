@@ -10,7 +10,7 @@ Creates or reuses (idempotent):
 1. glamour-consulta-identidades → AUTHENTIK_TOKEN
    Creation and lookup of users when the admin creates customers, operators or
    cashiers from the panel. Least privilege (glamour-go/docs/
-   sub-automatico-authentik.md): create and view users and set their
+   authentik-automatic-sub.md): create and view users and set their
    password (the panel asks for it when creating operators and administrators;
    Authentik only accepts it via /set_password/) globally; view the providers
    glamour-api/glamour-pos and the role groups. It is NOT a superuser.
