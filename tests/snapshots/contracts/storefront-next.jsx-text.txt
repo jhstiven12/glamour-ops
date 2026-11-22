@@ -495,7 +495,6 @@
 1	'aviso de privacidad'
 1	'colección'
 1	'comprando este kit'
-1	'con asunto "" indicando su nombre, documento de identidad y la solicitud específica. Responderemos en un plazo máximo de'
 1	'con evidencia fotográfica.'
 1	'con tu cupón 🎉'
 1	'contado desde la fecha de entrega, de acuerdo al artículo 7 de la Ley 1480 de 2011. Esta garantía cubre defectos de fabricación o fallas que afecten el funcionamiento normal del producto.'

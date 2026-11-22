@@ -176,7 +176,6 @@
 1	'NIT:'
 1	'Ninguna acción coincide con «'
 1	'No hay cajeros registrados'
-1	'No hay impresoras de tirillas. Conecta la térmica por USB con su driver (o ""), o agrégala abajo por red (LAN) con su IP.'
 1	'No hay ningún cliente con «'
 1	'No hay un turno abierto'
 1	'No hay ventas fallidas pendientes.'

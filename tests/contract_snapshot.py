@@ -43,7 +43,7 @@ JS_IGNORED_CONTEXT = re.compile(
 )
 JSX_TEXT = re.compile(r'(?:<[A-Za-z/][^<>]*>([^<>{}]+)(?=</|<[A-Za-z]|\{)|\}([^<>{}]+)(?=</))')
 JSX_CODE = re.compile(
-    r"[=;|&]|\)\s*$|^\s*[)\]]|[(,]\s*$|\s[?:]\s*$"
+    r"[=;|&]|\"\"|\)\s*$|^\s*[)\]]|[(,]\s*$|\s[?:]\s*$"
     r"|^\s*(?:return|export|import|const|let|var|function|class|if|else|case|default|async|await|new|throw)\b"
 )
 
