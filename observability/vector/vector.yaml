@@ -1,13 +1,13 @@
 # ═══════════════════════════════════════════════════════════════════════════
-#  Vector — pipeline único de GLAMOUR (proyecto open source de Datadog)
+#  Vector — the single GLAMOUR pipeline (Datadog's open source project)
 #
 #  Logs:     OTLP (:4317 gRPC / :4318 HTTP) ─► normalize ─► redact ─► OpenSearch
-#  Métricas: scrape de /metrics de los backends Go ─► Prometheus (remote_write)
+#  Metrics:  scrape of /metrics from the Go backends ─► Prometheus (remote_write)
 #
-#  Las trazas NO pasan por aquí: van directas a Data Prepper (:21890), que
-#  produce el esquema `otel-v1-apm-span-*` que exige Trace Analytics.
+#  Traces do NOT go through here: they go straight to Data Prepper (:21890), which
+#  produces the `otel-v1-apm-span-*` schema that Trace Analytics requires.
 #
-#  Depurar en vivo:
+#  Live debugging:
 #    docker exec glamour-vector vector top --url http://localhost:8686/graphql
 #    docker exec glamour-vector vector tap --url http://localhost:8686/graphql redact
 # ═══════════════════════════════════════════════════════════════════════════
@@ -19,9 +19,9 @@ api:
   address: 0.0.0.0:8686
 
 sources:
-  # Logs OTLP del backend Go (pkg/observability/otel.go). El endpoint
-  # :4318 es el mismo que ya usa OTEL_EXPORTER_OTLP_ENDPOINT — por eso el
-  # cambio de HyperDX a Vector no requiere tocar la config de la app.
+  # OTLP logs from the Go backend (pkg/observability/otel.go). The endpoint
+  # :4318 is the same one OTEL_EXPORTER_OTLP_ENDPOINT already uses — that is why
+  # the switch from HyperDX to Vector does not require touching the app config.
   otlp_logs:
     type: opentelemetry
     grpc:
@@ -31,45 +31,45 @@ sources:
       keepalive:
         max_connection_age_secs: 300
 
-  # Métricas Prometheus que los backends YA exponen vía fiberprometheus
-  # (cmd/api/main.go, cmd/pos/main.go). host.docker.internal porque los
-  # binarios Go corren nativos en el host, no en Docker.
+  # Prometheus metrics the backends ALREADY expose via fiberprometheus
+  # (cmd/api/main.go, cmd/pos/main.go). host.docker.internal because the
+  # Go binaries run natively on the host, not in Docker.
   app_metrics:
     type: prometheus_scrape
     endpoints:
       - http://host.docker.internal:6010/metrics
       - http://host.docker.internal:6001/metrics
-      # Kong sí corre en Docker, así que va por nombre de servicio. Expone
-      # /metrics en el Status API (:8100), no en el puerto del proxy.
+      # Kong does run in Docker, so it goes by service name. It exposes
+      # /metrics on the Status API (:8100), not on the proxy port.
       - http://glamour-kong:8100/metrics
     scrape_interval_secs: 15
     scrape_timeout_secs: 10
 
-  # Un log por petición del gateway, que empuja el plugin http-log de Kong
-  # (ops/gateway/kong.yml). No lo cubre el plugin opentelemetry: ese exporta
-  # lo que Kong escribe en su error_log —arranque, avisos, fallos de plugin—,
-  # y una petición que va bien no escribe nada ahí. Sin esto el gateway
-  # aparecería en las métricas pero sería invisible en Discover.
+  # One log per gateway request, pushed by Kong's http-log plugin
+  # (ops/gateway/kong.yml). The opentelemetry plugin does not cover it: that one
+  # exports what Kong writes to its error_log —startup, warnings, plugin failures—,
+  # and a request that goes well writes nothing there. Without this the gateway
+  # would show up in the metrics but would be invisible in Discover.
   #
-  # Puerto interno de la red glamour_default: no se publica al host porque
-  # el único que escribe aquí es Kong.
+  # Internal port of the glamour_default network: it is not published to the host
+  # because the only one writing here is Kong.
   kong_access:
     type: http_server
     address: 0.0.0.0:9880
     encoding: json
     path: /kong
 
-  # Salud del propio pipeline — reemplaza el dashboard "Loki Sink Health".
+  # Health of the pipeline itself — replaces the "Loki Sink Health" dashboard.
   vector_internal:
     type: internal_metrics
 
 transforms:
-  # ── 1. Normalizar la forma OTel a un documento plano ────────────────────
+  # ── 1. Normalize the OTel shape into a flat document ────────────────────
   #
-  # El sink de Go manda cada campo del entry como atributo OTel
-  # (otel.go:264-269) y service/env/release/host como resource attributes
-  # (otel.go:157-163). Aquí se aplanan ambos al root del documento para que
-  # Discover y las agregaciones trabajen con campos de primer nivel.
+  # The Go sink sends every field of the entry as an OTel attribute
+  # (otel.go:264-269) and service/env/release/host as resource attributes
+  # (otel.go:157-163). Here both are flattened to the document root so that
+  # Discover and the aggregations work with top-level fields.
   normalize:
     type: remap
     inputs: [otlp_logs.logs]
@@ -77,21 +77,21 @@ transforms:
       attrs = object(.attributes) ?? {}
       res   = object(.resources)  ?? {}
 
-      # Los atributos por-registro pasan al root (route, status, duration_ms,
-      # transaction_id, …). El root gana ante una colisión de nombres.
+      # The per-record attributes move to the root (route, status, duration_ms,
+      # transaction_id, …). The root wins on a name collision.
       . = merge(attrs, .)
 
-      # Campos canónicos. OJO CON LA PRECEDENCIA: gana el atributo del
-      # registro y sólo se cae al resource attribute si no viene.
+      # Canonical fields. MIND THE PRECEDENCE: the record's attribute wins
+      # and it only falls back to the resource attribute if it is missing.
       #
-      # Es imprescindible que sea en ese orden: los logs de los frontends
-      # (storefront-next, admin-panel, pos-frontend) se envían a
-      # POST /api/v1/logs y la API los reenvía por SU propio LoggerProvider,
-      # cuyo resource dice service.name=glamour-api. Si el resource ganara,
-      # todos los logs de navegador quedarían etiquetados como glamour-api
-      # y el desglose por servicio sería mentira.
-      # (VRL rechaza `.campo ?? fallback` porque un path nunca falla, de ahí
-      # el if explícito en vez de una coalescencia.)
+      # It must be in that order: the frontend logs
+      # (storefront-next, admin-panel, pos-frontend) are sent to
+      # POST /api/v1/logs and the API forwards them through ITS own LoggerProvider,
+      # whose resource says service.name=glamour-api. If the resource won,
+      # every browser log would end up labelled as glamour-api
+      # and the breakdown by service would be a lie.
+      # (VRL rejects `.field ?? fallback` because a path never fails, hence
+      # the explicit if instead of a coalescence.)
       svc = .service
       if is_null(svc) { svc = get(res, ["service.name"]) ?? null }
       .service = string(svc) ?? "unknown"
@@ -106,11 +106,11 @@ transforms:
 
       .host = string(get(res, ["host.name"]) ?? "") ?? ""
 
-      # severity_text es la fuente de verdad del nivel; `level` viaja además
-      # como atributo (otel.go:260-263) y se usa como respaldo.
+      # severity_text is the source of truth for the level; `level` also travels
+      # as an attribute (otel.go:260-263) and is used as a fallback.
       .level = downcase(string(.severity_text) ?? string(.level) ?? "info")
 
-      # Ruido de la envoltura OTel que no aporta en Discover.
+      # Noise from the OTel envelope that adds nothing in Discover.
       del(.attributes)
       del(.resources)
       del(.severity_number)
@@ -119,37 +119,37 @@ transforms:
       del(.flags)
       del(.observed_timestamp)
       del(.source_type)
-      # `scope` es el instrumentation scope de OTel: siempre repite el nombre
-      # del servicio, que ya está en .service.
+      # `scope` is the OTel instrumentation scope: it always repeats the name
+      # of the service, which is already in .service.
       del(.scope)
 
-      # trace_id / span_id se conservan: son el puente log → traza
-      # (se rellenan a partir de la Fase 4). Vector los entrega vacíos
-      # cuando el registro no viene dentro de un span.
+      # trace_id / span_id are kept: they are the log → trace bridge
+      # (filled in from Phase 4 on). Vector delivers them empty
+      # when the record does not come inside a span.
       if is_null(.trace_id) || .trace_id == "" { del(.trace_id) }
       if is_null(.span_id)  || .span_id  == "" { del(.span_id) }
 
-      # El sink de Go serializa los valores no primitivos a JSON
-      # (pkg/observability/otel.go, toLogAttribute), así que las listas
-      # llegan como el string '["email"]'. Sin este parseo, el panel de
-      # tipos de redacción agruparía por la cadena literal en vez de por
-      # cada tipo.
+      # The Go sink serializes non-primitive values to JSON
+      # (pkg/observability/otel.go, toLogAttribute), so lists
+      # arrive as the string '["email"]'. Without this parsing, the redaction
+      # kinds panel would group by the literal string instead of by
+      # each kind.
       if is_string(.pii_redaction_kinds) {
         parsed, err = parse_json(string!(.pii_redaction_kinds))
         if err == null && is_array(parsed) { .pii_redaction_kinds = parsed }
       }
 
-  # ── 1-bis. El log del gateway, al mismo esquema ─────────────────────────
+  # ── 1-bis. The gateway log, into the same schema ────────────────────────
   #
-  # Kong emite su propia forma (request/response/latencies anidados). Aquí se
-  # aplana a los mismos campos de primer nivel que produce `normalize`, para
-  # que un panel de Discover filtre por `service` o `status` sin distinguir
-  # quién generó el registro.
+  # Kong emits its own shape (nested request/response/latencies). Here it is
+  # flattened to the same top-level fields `normalize` produces, so that
+  # a Discover panel filters by `service` or `status` without telling apart
+  # who generated the record.
   #
-  # Se construye un evento nuevo campo a campo en vez de aplanar el original:
-  # el log de Kong trae request.headers completos —Authorization incluido— y
-  # la redacción de `redact` sólo mira claves de primer nivel, así que volcar
-  # el objeto entero metería tokens en OpenSearch.
+  # A new event is built field by field instead of flattening the original:
+  # the Kong log carries the full request.headers —Authorization included— and
+  # the `redact` redaction only looks at top-level keys, so dumping
+  # the whole object would put tokens into OpenSearch.
   kong_access_normalize:
     type: remap
     inputs: [kong_access]
@@ -169,12 +169,12 @@ transforms:
       .release   = "3.9"
       .component = "gateway"
 
-      # El nivel se deriva del código: es lo que hace utilizable el filtro por
-      # severidad, ya que Kong no manda uno.
+      # The level is derived from the code: that is what makes the severity
+      # filter usable, since Kong does not send one.
       .level = if status >= 500 { "error" } else if status >= 400 { "warn" } else { "info" }
 
-      # Puente con el resto del stack: el plugin correlation-id pone esta
-      # cabecera y glamour-api la propaga como transaction_id.
+      # Bridge to the rest of the stack: the correlation-id plugin sets this
+      # header and glamour-api propagates it as transaction_id.
       .transaction_id = string(get(hdr, ["x-transaction-id"]) ?? "") ?? ""
       if .transaction_id == "" { del(.transaction_id) }
 
@@ -185,9 +185,9 @@ transforms:
       .upstream    = string(get(svc, ["name"]) ?? "") ?? ""
       .client_ip   = string(.client_ip) ?? ""
 
-      # Latencias separadas: `duration_ms` es el total que ve el cliente y
-      # `gateway_ms` lo que añade Kong. La diferencia entre ambas es lo que
-      # permite decir si una ruta lenta lo es por el gateway o por el backend.
+      # Separate latencies: `duration_ms` is the total the client sees and
+      # `gateway_ms` what Kong adds. The difference between them is what
+      # lets you tell whether a slow route is slow because of the gateway or the backend.
       .duration_ms = int(get(lat, ["request"]) ?? 0) ?? 0
       .gateway_ms  = int(get(lat, ["kong"]) ?? 0) ?? 0
       .upstream_ms = int(get(lat, ["proxy"]) ?? 0) ?? 0
@@ -195,31 +195,31 @@ transforms:
       .message = .method + " " + .route + " → " + to_string(status)
       .timestamp = now()
 
-  # ── 2. Redacción de PII (tercera barrera) ───────────────────────────────
+  # ── 2. PII redaction (third barrier) ────────────────────────────────────
   #
-  # Ya redactan el browser (storefront-next/src/lib/logger.js) y el backend
-  # (pkg/observability/pii.go). Este paso es defensa en profundidad: cubre
-  # cualquier productor que se salte las dos anteriores. Los patrones son
-  # espejo de pii.go:17-27 — si cambian allí, cambiar aquí.
+  # The browser (storefront-next/src/lib/logger.js) and the backend
+  # (pkg/observability/pii.go) already redact. This step is defense in depth: it
+  # covers any producer that skips the previous two. The patterns
+  # mirror pii.go:17-27 — if they change there, change them here.
   redact:
     type: remap
-    # El log del gateway entra por el mismo sitio que el de los backends: así
-    # hereda la redacción de PII, el _dedup_id idempotente y el enrutado a
-    # índices sin duplicar nada de esto.
+    # The gateway log comes in through the same place as the backends' one: that way
+    # it inherits the PII redaction, the idempotent _dedup_id and the routing to
+    # indices without duplicating any of this.
     inputs: [normalize, kong_access_normalize]
     source: |
       sensitive = r'(?i)(password|token|pin|authorization|cookie|secret|api[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|session[-_]?id|csrf)'
       email     = r'(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}'
       card      = r'\b(?:\d{13,19}|\d{4}[ \-]\d{4}[ \-]\d{4}[ \-]\d{4}|\d{4}[ \-]\d{6}[ \-]\d{5})\b'
 
-      # Claves sensibles: se eliminan enteras. transaction_id/service/level
-      # están exentas — son las claves de correlación (pii.go:29-33).
+      # Sensitive keys: removed entirely. transaction_id/service/level
+      # are exempt — they are the correlation keys (pii.go:29-33).
       keep = ["transaction_id", "service", "level"]
       . = filter(.) -> |key, _value| {
         includes(keep, key) || !match(key, sensitive)
       }
 
-      # Valores que parecen email o tarjeta: se reemplazan.
+      # Values that look like an email or a card: they are replaced.
       . = map_values(.) -> |value| {
         if is_string(value) {
           replace(replace(string!(value), email, "[REDACTED]"), card, "[REDACTED]")
@@ -228,25 +228,25 @@ transforms:
         }
       }
 
-      # ── Idempotencia de la entrega ────────────────────────────────────
-      # El sink es at-least-once: ante un timeout Vector reintenta el bulk,
-      # y si OpenSearch ya lo había indexado el documento se duplica (se
-      # llegaron a ver 9 copias del mismo request). Con un _id derivado del
-      # contenido, el reintento sobrescribe en vez de insertar.
-      # Colisión real es inaceptablemente improbable: timestamp tiene
-      # precisión de nanosegundos y transaction_id es único por request.
+      # ── Delivery idempotency ──────────────────────────────────────────
+      # The sink is at-least-once: on a timeout Vector retries the bulk,
+      # and if OpenSearch had already indexed it the document is duplicated (up
+      # to 9 copies of the same request were seen). With an _id derived from the
+      # content, the retry overwrites instead of inserting.
+      # A real collision is unacceptably unlikely: timestamp has
+      # nanosecond precision and transaction_id is unique per request.
       ._dedup_id = sha2(encode_json(.), variant: "SHA-256")
 
-  # ── 3. Separar negocio de logs ──────────────────────────────────────────
+  # ── 3. Split business from logs ─────────────────────────────────────────
   #
-  # Los eventos de negocio y los logs HTTP tienen ciclos de vida opuestos: un
-  # log a los 7 días no le importa a nadie, una venta de hace seis meses es
-  # información contable que hay que poder consultar. Mezclarlos en el mismo
-  # índice obligaba a elegir una sola retención — y con la de logs (7d), el
-  # panel contable se vaciaba solo cada semana.
+  # Business events and HTTP logs have opposite life cycles: a log
+  # 7 days old matters to nobody, a sale from six months ago is
+  # accounting information that must remain queryable. Mixing them in the same
+  # index forced choosing a single retention — and with the logs one (7d), the
+  # accounting panel emptied itself every week.
   #
-  # Se enrutan a índices distintos: mensual para ventas (poco volumen, muchas
-  # consultas por periodo), diario para logs.
+  # They are routed to different indices: monthly for sales (low volume, many
+  # queries by period), daily for logs.
   separar:
     type: route
     inputs: [redact]
@@ -258,13 +258,13 @@ sinks:
     type: elasticsearch
     inputs: [separar._unmatched]
     endpoints: ["http://opensearch:9200"]
-    # OpenSearch 2.x sólo acepta esta combinación exacta. Verificado contra
-    # el _bulk del cluster:
-    #   api_version: v8  → 406, Vector manda
+    # OpenSearch 2.x only accepts this exact combination. Verified against
+    # the cluster's _bulk:
+    #   api_version: v8  → 406, Vector sends
     #     "Content-Type: application/vnd.elasticsearch+x-ndjson; compatible-with=8"
-    #     que OpenSearch no soporta. Peor aún, Vector reintenta el 406 en
-    #     bucle: el sink se atasca y deja de drenar el buffer.
-    #   api_version: v7 sin suppress_type_name → 400,
+    #     which OpenSearch does not support. Worse still, Vector retries the 406 in
+    #     a loop: the sink gets stuck and stops draining the buffer.
+    #   api_version: v7 without suppress_type_name → 400,
     #     "Action/metadata line [1] contains an unknown parameter [_type]".
     #   api_version: v7 + suppress_type_name → 200 ✓
     api_version: v7
@@ -273,41 +273,41 @@ sinks:
     bulk:
       index: "logs-glamour-%Y.%m.%d"
       action: index
-    # _id determinista (ver transform redact): convierte cada reintento en un
-    # overwrite idempotente en lugar de un documento nuevo.
+    # Deterministic _id (see transform redact): turns every retry into an
+    # idempotent overwrite instead of a new document.
     id_key: _dedup_id
-    # Lotes acotados y timeout amplio: un bulk que tarde más que el timeout
-    # se reintenta aunque OpenSearch ya lo haya indexado — de ahí que el
-    # id_key sea imprescindible para que el reintento no duplique.
+    # Bounded batches and a generous timeout: a bulk that takes longer than the timeout
+    # is retried even if OpenSearch already indexed it — hence the
+    # id_key is essential so the retry does not duplicate.
     batch:
       max_events: 500
       timeout_secs: 5
     request:
       timeout_secs: 30
       retry_attempts: 5
-      # Concurrencia fija en vez de la "adaptive" por defecto, que empuja
-      # hasta degradar la latencia: innecesario contra un OpenSearch de un
-      # solo nodo con 1g de heap.
+      # Fixed concurrency instead of the default "adaptive", which pushes
+      # until latency degrades: unnecessary against a single-node
+      # OpenSearch with 1g of heap.
       concurrency: 2
     healthcheck:
       enabled: true
-    # Buffer en disco: si OpenSearch se cae, los logs esperan en vez de
-    # perderse. drop_newest evita que Vector consuma RAM sin límite.
-    # Buffer en disco: si OpenSearch se cae, los logs esperan en vez de
-    # perderse. drop_newest evita que Vector consuma RAM sin límite.
+    # Disk buffer: if OpenSearch goes down, the logs wait instead of
+    # being lost. drop_newest keeps Vector from consuming RAM without limit.
+    # Disk buffer: if OpenSearch goes down, the logs wait instead of
+    # being lost. drop_newest keeps Vector from consuming RAM without limit.
     #
-    # Este buffer llegó a parecer el culpable de que el sink no drenara,
-    # pero la causa real estaba en OpenSearch: con `http.compression`
-    # activa fallaba al codificar la respuesta del bulk y cerraba el canal
-    # (ver docker-compose.yml). El buffer sólo hacía visible el atasco.
+    # This buffer once looked like the culprit for the sink not draining,
+    # but the real cause was in OpenSearch: with `http.compression`
+    # enabled it failed to encode the bulk response and closed the channel
+    # (see docker-compose.yml). The buffer only made the jam visible.
     buffer:
       type: disk
       max_size: 268435488
       when_full: drop_newest
 
-  # Ventas y pedidos. Misma configuración de transporte que el sink de logs
-  # (ver allí el porqué de api_version v7 + suppress_type_name); cambia el
-  # índice y su granularidad.
+  # Sales and orders. Same transport configuration as the logs sink
+  # (see there why api_version v7 + suppress_type_name); the index and
+  # its granularity change.
   opensearch_ventas:
     type: elasticsearch
     inputs: [separar.negocio]

@@ -1,9 +1,9 @@
-# Configuración del servidor de Data Prepper (no de los pipelines).
+# Data Prepper server configuration (not the pipelines').
 #
-# Sin SSL ni auth: coherente con el resto del stack local, donde el plugin
-# de seguridad de OpenSearch también está desactivado.
+# No SSL nor auth: consistent with the rest of the local stack, where the
+# OpenSearch security plugin is disabled too.
 #
-# Ojo: el campo es `server_port`, no `port` — con `port` la imagen 2.10.1
-# aborta con "Invalid DataPrepper configuration file".
+# Careful: the field is `server_port`, not `port` — with `port` the 2.10.1 image
+# aborts with "Invalid DataPrepper configuration file".
 ssl: false
 server_port: 4900

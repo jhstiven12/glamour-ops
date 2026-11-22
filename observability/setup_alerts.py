@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Crea los monitors de OpenSearch Alerting.
+"""Creates the OpenSearch Alerting monitors.
 
-Los umbrales vienen de las 11 reglas de Grafana originales, que pasaron por
-HyperDX sin llegar a crearse nunca. Aquí son la fuente de verdad: la lista
-ALERTAS de este archivo reemplaza al YAML de referencia que se arrastraba.
+The thresholds come from the 11 original Grafana rules, which went through
+HyperDX without ever being created. Here they are the source of truth: the
+ALERTS list in this file replaces the reference YAML that was being dragged along.
 
-Este paso era imposible en HyperDX: su API self-hosted devolvía 500 en
-POST /saved-search, así que las 11 alertas quedaron sólo documentadas y
-nunca llegaron a existir. La API de OpenSearch sí las crea.
+This step was impossible in HyperDX: its self-hosted API returned 500 on
+POST /saved-search, so the 11 alerts were only documented and
+never came to exist. The OpenSearch API does create them.
 
-Idempotente: busca el monitor por nombre y hace PUT si ya existe.
+Idempotent: it looks the monitor up by name and does a PUT if it already exists.
 
-Uso:
-    python3 ops/observability/setup_alerts.py            # crear/actualizar
-    python3 ops/observability/setup_alerts.py --dry-run  # sólo mostrar
+Usage:
+    python3 ops/observability/setup_alerts.py            # create/update
+    python3 ops/observability/setup_alerts.py --dry-run  # only show
 """
 
 import argparse
@@ -25,15 +25,15 @@ import urllib.request
 OPENSEARCH_URL = "http://localhost:9200"
 INDEX = "logs-glamour-*"
 
-# Cada monitor corre cada `interval_min` y evalúa la ventana `window_min`.
+# Each monitor runs every `interval_min` and evaluates the `window_min` window.
 #
-# `kind` decide cómo se evalúa:
-#   count      → dispara si el nº de documentos que matchean supera threshold
-#   percentile → dispara si el percentil de duration_ms supera threshold (ms)
+# `kind` decides how it is evaluated:
+#   count      → fires if the number of matching documents exceeds threshold
+#   percentile → fires if the duration_ms percentile exceeds threshold (ms)
 #
-# Las alertas legacy sobre `service:storefront-events` se conservan pero
-# apuntan al servicio real del storefront; si ese servicio aún no emite
-# eventos, el monitor simplemente nunca dispara.
+# The legacy alerts on `service:storefront-events` are kept but
+# point at the real storefront service; if that service does not emit
+# events yet, the monitor simply never fires.
 ALERTS = [
     {
         "id": "high-error-rate",
@@ -51,7 +51,7 @@ ALERTS = [
         "kind": "percentile",
         "filter": [{"term": {"service": "glamour-api"}}],
         "percentile": 95.0,
-        "threshold": 1500,  # ms — el 1.5 del YAML estaba en segundos
+        "threshold": 1500,  # ms — the YAML's 1.5 was in seconds
         "interval_min": 5,
         "window_min": 5,
         "severity": "2",
@@ -137,9 +137,9 @@ ALERTS = [
         "title": "Pipeline de logs en silencio (posible caída de Vector)",
         "kind": "count",
         "filter": [{"terms": {"service": ["glamour-api", "glamour-pos"]}}],
-        # Reemplaza a la alerta legacy `loki-sink-down`, que medía el circuit
-        # breaker del sink Loki (ya inexistente). Aquí la señal equivalente es
-        # la ausencia de logs: si no llega NADA en 10 min, el pipeline está roto.
+        # Replaces the legacy `loki-sink-down` alert, which measured the circuit
+        # breaker of the Loki sink (no longer exists). Here the equivalent signal is
+        # the absence of logs: if NOTHING arrives in 10 min, the pipeline is broken.
         "threshold": 1,
         "comparison": "below",
         "interval_min": 10,
@@ -151,19 +151,19 @@ ALERTS = [
         "title": "Redacción de tarjetas detectada",
         "kind": "count",
         "filter": [{"range": {"pii_card_matches": {"gte": 1}}}],
-        # Cualquier tarjeta redactada es un bug: significa que un número de
-        # tarjeta llegó hasta la capa de logs. Por eso threshold=0.
+        # Any redacted card is a bug: it means a card number made it
+        # all the way to the logs layer. Hence threshold=0.
         #
-        # Se excluyen los eventos web_vital por un FALSO POSITIVO conocido:
-        # el `metric_id` de Core Web Vitals tiene forma
-        # "v4-1787541240000-8481449704419" y sus dos segmentos numéricos son
-        # de 13 dígitos, así que el patrón de tarjeta (\d{13,19}) los captura.
-        # Sin esta exclusión la alerta dispararía en cada carga de página y
-        # sería ruido puro.
+        # web_vital events are excluded because of a known FALSE POSITIVE:
+        # the Core Web Vitals `metric_id` has the shape
+        # "v4-1787541240000-8481449704419" and its two numeric segments are
+        # 13 digits long, so the card pattern (\d{13,19}) captures them.
+        # Without this exclusion the alert would fire on every page load and
+        # would be pure noise.
         #
-        # La causa real está en glamour-go/pkg/observability/pii.go: el patrón
-        # no valida Luhn. Arreglarlo allí (y en el espejo de vector.yaml y
-        # storefront-next/src/lib/logger.js) permitiría quitar esta exclusión.
+        # The real cause is in glamour-go/pkg/observability/pii.go: the pattern
+        # does not validate Luhn. Fixing it there (and in the mirrors in vector.yaml and
+        # storefront-next/src/lib/logger.js) would allow removing this exclusion.
         "must_not": [{"match": {"event": "web_vital"}}],
         "threshold": 0,
         "interval_min": 60,
@@ -184,7 +184,7 @@ ALERTS = [
 
 
 def build_monitor(a):
-    """Traduce una definición de alerta a un monitor de OpenSearch Alerting."""
+    """Translates an alert definition into an OpenSearch Alerting monitor."""
     window = f"now-{a['window_min']}m"
     bool_q = {
         "filter": [{"range": {"timestamp": {"gte": window, "lte": "now"}}}] + a["filter"]
@@ -203,7 +203,7 @@ def build_monitor(a):
             }
         }
         pct_key = str(a["percentile"])
-        # painless: el valor puede ser null si no hubo documentos en la ventana.
+        # painless: the value can be null if there were no documents in the window.
         condition = (
             f"def v = ctx.results[0].aggregations.latency.values['{pct_key}']; "
             f"return v != null && v > {a['threshold']};"
@@ -227,9 +227,9 @@ def build_monitor(a):
                     "condition": {
                         "script": {"source": condition, "lang": "painless"}
                     },
-                    # Sin acciones: no hay canal de notificación configurado en
-                    # local. Las alertas se ven en Dashboards → Alerting.
-                    # Para notificar, añadir un channel y un bloque `actions`.
+                    # No actions: there is no notification channel configured
+                    # locally. The alerts are seen in Dashboards → Alerting.
+                    # To notify, add a channel and an `actions` block.
                     "actions": [],
                 }
             }
@@ -251,7 +251,7 @@ def api(method, path, body=None):
 
 
 def find_existing():
-    """Devuelve {nombre: id} de los monitors ya creados."""
+    """Returns {name: id} of the monitors already created."""
     status, body = api(
         "POST",
         "/_plugins/_alerting/monitors/_search",
@@ -287,24 +287,24 @@ def main():
             status, body = api(
                 "PUT", f"/_plugins/_alerting/monitors/{existing[mon['name']]}", mon
             )
-            verb, ok = "actualizado", status in (200, 201)
+            verb, ok = "updated", status in (200, 201)
         else:
             status, body = api("POST", "/_plugins/_alerting/monitors", mon)
-            verb, ok = "creado", status in (200, 201)
+            verb, ok = "created", status in (200, 201)
 
         if ok:
             print(f"  ✓ {a['id']:28} {verb}")
-            created += verb == "creado"
-            updated += verb == "actualizado"
+            created += verb == "created"
+            updated += verb == "updated"
         else:
             print(f"  ✗ {a['id']:28} HTTP {status}: {json.dumps(body)[:220]}")
             failed += 1
 
     if args.dry_run:
-        print(f"\n{len(ALERTS)} alertas (dry-run)")
+        print(f"\n{len(ALERTS)} alerts (dry-run)")
         return 0
 
-    print(f"\n{created} creadas, {updated} actualizadas, {failed} con error")
+    print(f"\n{created} created, {updated} updated, {failed} failed")
     return 1 if failed else 0
 
 

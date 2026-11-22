@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Siembra datos de demostración en logs-glamour-* para poblar los dashboards.
+"""Seeds demo data into logs-glamour-* to populate the dashboards.
 
-Los paneles con agregaciones (series temporales, percentiles, top-N) necesitan
-volumen repartido en el tiempo para decir algo. Con sólo el tráfico que uno
-genera a mano se ven como un pico único y no se aprecia si funcionan.
+Panels with aggregations (time series, percentiles, top-N) need volume spread
+over time to say anything. With only the traffic one generates by hand they
+look like a single spike and you cannot tell whether they work.
 
-TODO documento sembrado lleva `synthetic: true`. Eso permite:
-  - distinguirlo del tráfico real en Discover  (`not synthetic:true`)
-  - borrarlo por completo con `--purge`, sin tocar los logs de verdad
+EVERY seeded document carries `synthetic: true`. That allows:
+  - telling it apart from real traffic in Discover  (`not synthetic:true`)
+  - deleting it entirely with `--purge`, without touching the real logs
 
-Los datos imitan la forma de los logs reales (mismo esquema que
-internal/middleware/logging.go) con distribuciones plausibles: mayoría de
-2xx, una minoría de errores, latencias sesgadas a la derecha y una curva de
-tráfico con forma de jornada laboral.
+The data mimics the shape of the real logs (same schema as
+internal/middleware/logging.go) with plausible distributions: mostly
+2xx, a minority of errors, right-skewed latencies and a traffic curve
+shaped like a working day.
 
-Uso:
-    python3 ops/observability/seed_demo_data.py              # 24h de datos
+Usage:
+    python3 ops/observability/seed_demo_data.py              # 24h of data
     python3 ops/observability/seed_demo_data.py --hours 72
-    python3 ops/observability/seed_demo_data.py --purge      # borrar lo sembrado
+    python3 ops/observability/seed_demo_data.py --purge      # delete the seeded data
 """
 
 import argparse
@@ -31,8 +31,8 @@ from datetime import datetime, timedelta, timezone
 
 OPENSEARCH_URL = "http://localhost:9200"
 
-# (ruta, peso, latencia_base_ms) por servicio. Los pesos deciden qué tan
-# frecuente es cada ruta; la latencia base se perturba por petición.
+# (route, weight, base_latency_ms) per service. The weights decide how
+# frequent each route is; the base latency is perturbed per request.
 ROUTES = {
     "glamour-api": [
         ("/api/v1/products", 30, 45),
@@ -91,7 +91,7 @@ def hex_id(n):
 
 
 def traffic_weight(hour_utc):
-    """Curva de jornada laboral en hora de Colombia (UTC-5)."""
+    """Working-day curve in Colombia time (UTC-5)."""
     h = (hour_utc - 5) % 24
     if 9 <= h <= 21:
         return 1.0 if 11 <= h <= 20 else 0.65
@@ -105,10 +105,10 @@ def make_doc(ts, service):
         ROUTES[service], weights=[w for _, w, _ in ROUTES[service]], k=1
     )[0]
 
-    # Latencia sesgada a la derecha: la mayoría cerca de la base, cola larga.
+    # Right-skewed latency: most near the base, long tail.
     latency = max(1, int(random.lognormvariate(0, 0.55) * max(base, 8)))
 
-    # 94% 2xx / 4% 4xx / 2% 5xx. Checkout y pagos fallan algo más.
+    # 94% 2xx / 4% 4xx / 2% 5xx. Checkout and payments fail somewhat more.
     roll = random.random()
     risky = route in ("/api/v1/checkout", "/api/v1/payments/initiate", "/sales")
     if roll < (0.05 if risky else 0.02):
@@ -147,7 +147,7 @@ def make_doc(ts, service):
         "span_id": hex_id(16),
     }
 
-    # Un 1.5% arrastra redacción de PII, para que ese dashboard no salga vacío.
+    # 1.5% carry PII redaction, so that dashboard does not come out empty.
     if random.random() < 0.015:
         kinds = random.choice([["email"], ["email", "key"], ["card"], ["key"]])
         doc["message"] = "request.completed [REDACTED]"
@@ -162,38 +162,38 @@ def make_doc(ts, service):
 
 
 
-# ── Eventos de negocio ─────────────────────────────────────────────────────
+# ── Business events ────────────────────────────────────────────────────────
 #
-# Los logs HTTP no sirven para un panel de pedidos: contar peticiones a
-# POST /sales no es contar ventas. Estos eventos imitan los que emite el
-# backend (component="business") para poder validar el panel con volumen.
+# HTTP logs are no good for an orders panel: counting requests to
+# POST /sales is not counting sales. These events mimic the ones the
+# backend emits (component="business") so the panel can be validated with volume.
 
-# (slug, nombre visible, peso). El slug filtra de forma estable; el nombre es
-# lo que se muestra en las gráficas — "sucursal-1" no le dice nada a nadie.
-SUCURSALES = [("sucursal-1", "GARAGOA", 55), ("sucursal-2", "GUATEQUE", 45)]
-PAGOS_POS = [("cash", 55), ("card", 33), ("transfer", 12)]
-# Nombres de cajero: en el ranking un ObjectID no identifica a nadie.
-CAJEROS = ["Ana Rodríguez", "Luis Prieto", "Marcela Gómez", "Diego Cárdenas", "Sofía Ruiz"]
-PAGOS_WEB = [("wompi", 78), ("mercadopago", 22)]
+# (slug, display name, weight). The slug filters reliably; the name is
+# what the charts show — "sucursal-1" means nothing to anyone.
+BRANCHES = [("sucursal-1", "GARAGOA", 55), ("sucursal-2", "GUATEQUE", 45)]
+POS_PAYMENTS = [("cash", 55), ("card", 33), ("transfer", 12)]
+# Cashier names: in the ranking an ObjectID identifies nobody.
+CASHIERS = ["Ana Rodríguez", "Luis Prieto", "Marcela Gómez", "Diego Cárdenas", "Sofía Ruiz"]
+WEB_PAYMENTS = [("wompi", 78), ("mercadopago", 22)]
 
-# Ticket típico: la mayoría de compras son de 1-3 unidades de 20-90 mil COP.
+# Typical ticket: most purchases are 1-3 units of 20-90 thousand COP.
 def _ticket():
-    lineas = random.choices([1, 2, 3, 4], weights=[52, 28, 14, 6], k=1)[0]
-    unidades, subtotal = 0, 0.0
-    for _ in range(lineas):
+    lines = random.choices([1, 2, 3, 4], weights=[52, 28, 14, 6], k=1)[0]
+    units, subtotal = 0, 0.0
+    for _ in range(lines):
         q = random.choices([1, 2, 3], weights=[75, 20, 5], k=1)[0]
-        precio = random.choice([18000, 25000, 32000, 45000, 58000, 79000, 92000])
-        unidades += q
-        subtotal += q * precio
-    return lineas, unidades, float(subtotal)
+        price = random.choice([18000, 25000, 32000, 45000, 58000, 79000, 92000])
+        units += q
+        subtotal += q * price
+    return lines, units, float(subtotal)
 
 
 def make_pos_sale(ts):
-    lineas, unidades, subtotal = _ticket()
-    # Un 12% lleva descuento; el resto va a precio pleno.
-    descuento = round(subtotal * random.choice([0.05, 0.10, 0.15]), 0) if random.random() < 0.12 else 0.0
-    total = subtotal - descuento
-    anulada = random.random() < 0.03   # 3% de las ventas se anulan
+    lines, units, subtotal = _ticket()
+    # 12% carry a discount; the rest go at full price.
+    discount = round(subtotal * random.choice([0.05, 0.10, 0.15]), 0) if random.random() < 0.12 else 0.0
+    total = subtotal - discount
+    voided = random.random() < 0.03   # 3% of sales are voided
     return {
         "synthetic": True,
         "timestamp": ts.isoformat().replace("+00:00", "Z"),
@@ -201,30 +201,30 @@ def make_pos_sale(ts):
         "env": "development", "release": "dev", "host": "fedora",
         "component": "business",
         "level": "info",
-        "event": "pos_sale_void" if anulada else "pos_sale",
-        "message": "pos_sale_void" if anulada else "pos_sale",
+        "event": "pos_sale_void" if voided else "pos_sale",
+        "message": "pos_sale_void" if voided else "pos_sale",
         "channel": "pos",
         **dict(zip(("branch", "branch_name"),
-                   random.choices([(s_, n) for s_, n, _ in SUCURSALES],
-                                  weights=[w for _, _, w in SUCURSALES], k=1)[0])),
+                   random.choices([(s_, n) for s_, n, _ in BRANCHES],
+                                  weights=[w for _, _, w in BRANCHES], k=1)[0])),
         "order_id": hex_id(24),
         "order_number": f"POS-{ts:%Y%m}-{random.randint(1, 9999):05d}",
-        "order_status": "voided" if anulada else "completed",
-        "payment_method": pick(PAGOS_POS),
+        "order_status": "voided" if voided else "completed",
+        "payment_method": pick(POS_PAYMENTS),
         "cashier": hex_id(24),
-        "cashier_name": random.choice(CAJEROS),
-        "total": total, "subtotal": subtotal, "discount": descuento,
-        "item_count": unidades, "line_count": lineas,
-        **({"void_reason": random.choice(["error de cobro", "cliente desistió", "producto equivocado"])} if anulada else {}),
+        "cashier_name": random.choice(CASHIERS),
+        "total": total, "subtotal": subtotal, "discount": discount,
+        "item_count": units, "line_count": lines,
+        **({"void_reason": random.choice(["error de cobro", "cliente desistió", "producto equivocado"])} if voided else {}),
     }
 
 
 def make_online_order(ts):
-    lineas, unidades, subtotal = _ticket()
-    envio = random.choice([0, 8000, 12000])
-    total = subtotal + envio
-    # Embudo: se crean todos, ~72% terminan pagados.
-    pagado = random.random() < 0.72
+    lines, units, subtotal = _ticket()
+    shipping = random.choice([0, 8000, 12000])
+    total = subtotal + shipping
+    # Funnel: all are created, ~72% end up paid.
+    paid = random.random() < 0.72
     return {
         "synthetic": True,
         "timestamp": ts.isoformat().replace("+00:00", "Z"),
@@ -232,17 +232,17 @@ def make_online_order(ts):
         "env": "development", "release": "dev", "host": "fedora",
         "component": "business",
         "level": "info",
-        "event": "order_paid" if pagado else "order_created",
-        "message": "order_paid" if pagado else "order_created",
+        "event": "order_paid" if paid else "order_created",
+        "message": "order_paid" if paid else "order_created",
         "channel": "online",
-        # Sin sucursal a propósito: un pedido web no tiene punto de venta.
-        # Se etiqueta como canal para que aparezca junto al POS en las gráficas.
+        # No branch on purpose: a web order has no point of sale.
+        # It is labelled as a channel so it shows up next to the POS in the charts.
         "branch_name": "Tienda online",
         "order_id": hex_id(24),
-        "order_status": "paid" if pagado else "pending",
-        "payment_method": pick(PAGOS_WEB),
+        "order_status": "paid" if paid else "pending",
+        "payment_method": pick(WEB_PAYMENTS),
         "total": total, "subtotal": subtotal, "discount": 0.0,
-        "item_count": unidades, "line_count": lineas,
+        "item_count": units, "line_count": lines,
     }
 
 
@@ -260,7 +260,7 @@ def bulk(lines):
         first = next(
             (i["index"]["error"] for i in res["items"] if i["index"].get("error")), None
         )
-        raise RuntimeError(f"bulk con errores: {json.dumps(first)[:300]}")
+        raise RuntimeError(f"bulk with errors: {json.dumps(first)[:300]}")
     return len(lines) // 2
 
 
@@ -273,26 +273,26 @@ def purge():
     )
     with urllib.request.urlopen(req, timeout=300) as r:
         res = json.loads(r.read())
-    print(f"  ✓ {res.get('deleted', 0)} documentos sintéticos borrados")
-    print("    (los logs reales quedan intactos)")
+    print(f"  ✓ {res.get('deleted', 0)} synthetic documents deleted")
+    print("    (the real logs are left intact)")
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--hours", type=int, default=24, help="horas de historia (default 24)")
+    p.add_argument("--hours", type=int, default=24, help="hours of history (default 24)")
     p.add_argument("--rate", type=int, default=110,
-                   help="peticiones por hora en el pico (default 110)")
-    p.add_argument("--purge", action="store_true", help="borrar lo sembrado y salir")
+                   help="requests per hour at the peak (default 110)")
+    p.add_argument("--purge", action="store_true", help="delete the seeded data and exit")
     args = p.parse_args()
 
     if args.purge:
-        print("Purgando datos sintéticos…")
+        print("Purging synthetic data…")
         purge()
         return 0
 
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     start = now - timedelta(hours=args.hours)
-    print(f"Sembrando {args.hours}h de datos ({start:%Y-%m-%d %H:%M} → {now:%H:%M} UTC)")
+    print(f"Seeding {args.hours}h of data ({start:%Y-%m-%d %H:%M} → {now:%H:%M} UTC)")
 
     total = 0
     lines = []
@@ -308,27 +308,27 @@ def main():
             lines.append(json.dumps({"index": {"_index": index}}) + "\n")
             lines.append(json.dumps(doc) + "\n")
 
-            # Los pedidos son mucho menos frecuentes que las peticiones HTTP:
-            # ~1 venta cada 12 requests mantiene una proporción creíble.
+            # Orders are much less frequent than HTTP requests:
+            # ~1 sale every 12 requests keeps a believable ratio.
             if random.random() < 0.08:
-                pedido = make_pos_sale(ts) if random.random() < 0.58 else make_online_order(ts)
+                order = make_pos_sale(ts) if random.random() < 0.58 else make_online_order(ts)
                 lines.append(json.dumps({"index": {"_index": index}}) + "\n")
-                lines.append(json.dumps(pedido) + "\n")
+                lines.append(json.dumps(order) + "\n")
             if len(lines) >= 2000:
                 total += bulk(lines)
                 lines = []
     if lines:
         total += bulk(lines)
 
-    # refresh para que los dashboards lo vean de inmediato
+    # refresh so the dashboards see it immediately
     urllib.request.urlopen(
         urllib.request.Request(f"{OPENSEARCH_URL}/logs-glamour-*/_refresh", method="POST"),
         timeout=60,
     )
 
-    print(f"  ✓ {total} documentos sembrados")
-    print("    marcados con synthetic:true — purgables con --purge")
-    print("    en Discover, para ver sólo tráfico real: not synthetic:true")
+    print(f"  ✓ {total} documents seeded")
+    print("    marked with synthetic:true — purgeable with --purge")
+    print("    in Discover, to see only real traffic: not synthetic:true")
     return 0
 
 
@@ -336,5 +336,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except urllib.error.URLError as e:
-        print(f"✗ no se pudo hablar con OpenSearch en {OPENSEARCH_URL}: {e}")
+        print(f"✗ could not talk to OpenSearch at {OPENSEARCH_URL}: {e}")
         sys.exit(1)

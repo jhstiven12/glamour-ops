@@ -1,32 +1,32 @@
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — Stack de observabilidad (reemplaza HyperDX)
+#  GLAMOUR — Observability stack (replaces HyperDX)
 #
 #  Pipeline:  apps ──OTLP──► Vector ──► OpenSearch          (logs)
-#             apps /metrics ◄─scrape── Vector ──► Prometheus (métricas)
-#             apps ──OTLP──► Data Prepper ──► OpenSearch     (trazas)
+#             apps /metrics ◄─scrape── Vector ──► Prometheus (metrics)
+#             apps ──OTLP──► Data Prepper ──► OpenSearch     (traces)
 #
-#  Vector es el proyecto open source de Datadog (MPL-2.0). Data Prepper
-#  se limita a trazas porque la UI de Trace Analytics de OpenSearch sólo
-#  se activa con su esquema `otel-v1-apm-span-*` + `otel-v1-apm-service-map`.
+#  Vector is Datadog's open source project (MPL-2.0). Data Prepper
+#  is limited to traces because OpenSearch's Trace Analytics UI is only
+#  enabled with its `otel-v1-apm-span-*` + `otel-v1-apm-service-map` schema.
 #
-#  Levantar:
+#  Start:
 #    docker compose -f ops/observability/docker-compose.yml up -d
 #    ./ops/observability/bootstrap.sh
 #
-#  Puertos:
+#  Ports:
 #    OpenSearch            → http://localhost:9200
-#    OpenSearch Dashboards → http://localhost:5601   ← la UI
+#    OpenSearch Dashboards → http://localhost:5601   ← the UI
 #    Prometheus            → http://localhost:9090
 #    Vector API            → http://localhost:8686
-#    OTLP HTTP (logs)      → http://localhost:4318   ← lo consume el backend Go
+#    OTLP HTTP (logs)      → http://localhost:4318   ← consumed by the Go backend
 #    OTLP gRPC (logs)      → localhost:4317
-#    OTLP gRPC (trazas)    → localhost:21890
+#    OTLP gRPC (traces)    → localhost:21890
 #
-#  ⚠ 4317/4318 los ocupaba HyperDX. Bajarlo antes de levantar este stack:
+#  ⚠ 4317/4318 used to be taken by HyperDX. Stop it before starting this stack:
 #      docker stop glamour-hyperdx
 #
-#  Seguridad: plugin desactivado (nodo único, sin TLS ni auth) — coherente
-#  con Meilisearch/Redis del stack local. NO usar así en producción.
+#  Security: plugin disabled (single node, no TLS nor auth) — consistent
+#  with Meilisearch/Redis in the local stack. DO NOT use it like this in production.
 # ═══════════════════════════════════════════════════════════════════════════
 
 services:
@@ -39,18 +39,18 @@ services:
       - node.name=opensearch
       - discovery.type=single-node
       - bootstrap.memory_lock=true
-      # Heap chico a propósito: la máquina ya corre ~14 contenedores.
+      # Small heap on purpose: the machine already runs ~14 containers.
       - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g
       - DISABLE_SECURITY_PLUGIN=true
       - DISABLE_INSTALL_DEMO_CONFIG=true
-      # Compresión HTTP DESACTIVADA a propósito. Con ella activa (default),
-      # el codec de respuesta de Netty falla contra las peticiones del sink
-      # de Vector: OpenSearch indexa el bulk pero revienta al codificar la
-      # respuesta y cierra el canal —
+      # HTTP compression DISABLED on purpose. With it enabled (default),
+      # Netty's response codec fails against the requests from Vector's
+      # sink: OpenSearch indexes the bulk but blows up encoding the
+      # response and closes the channel —
       #   "Failed to initialize a channel. Closing"
       #   "EncoderException: ClosedChannelException"
-      # Vector nunca recibe el 200, agota el timeout y reintenta en bucle,
-      # con lo que el pipeline deja de drenar y se pierden logs.
+      # Vector never receives the 200, runs out the timeout and retries in a loop,
+      # so the pipeline stops draining and logs are lost.
       - http.compression=false
     ulimits:
       memlock: { soft: -1, hard: -1 }
@@ -77,9 +77,9 @@ services:
     ports:
       - "5601:5601"
     volumes:
-      # Montado rw a propósito: el entrypoint reescribe el yml al desinstalar
-      # el plugin de seguridad. Aquí vive `data_source.enabled`, que no se
-      # puede activar por variable de entorno.
+      # Mounted rw on purpose: the entrypoint rewrites the yml when uninstalling
+      # the security plugin. `data_source.enabled` lives here, and it cannot
+      # be enabled through an environment variable.
       - ./opensearch-dashboards/opensearch_dashboards.yml:/usr/share/opensearch-dashboards/config/opensearch_dashboards.yml
     depends_on:
       opensearch:
@@ -96,14 +96,14 @@ services:
     image: timberio/vector:0.44.0-debian
     container_name: glamour-vector
     restart: unless-stopped
-    # Los backends Go corren NATIVOS en el host (systemd/start.sh), no en
-    # Docker. Vector necesita host.docker.internal para scrapear /metrics.
+    # The Go backends run NATIVELY on the host (systemd/start.sh), not in
+    # Docker. Vector needs host.docker.internal to scrape /metrics.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "4317:4317"   # OTLP gRPC  (logs)
-      - "4318:4318"   # OTLP HTTP  (logs) — endpoint que ya usa el backend Go
-      - "8686:8686"   # API de Vector (health, top, tap)
+      - "4318:4318"   # OTLP HTTP  (logs) — endpoint the Go backend already uses
+      - "8686:8686"   # Vector API (health, top, tap)
     volumes:
       - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
       - vector_data:/var/lib/vector
@@ -111,9 +111,9 @@ services:
       opensearch:
         condition: service_healthy
     healthcheck:
-      # La imagen de Vector es mínima: no trae curl, wget ni nc — sólo bash.
-      # Se comprueba el puerto de la API con el /dev/tcp de bash, invocando
-      # bash explícitamente: CMD-SHELL usa /bin/sh (dash), que no lo soporta.
+      # The Vector image is minimal: it ships no curl, wget nor nc — only bash.
+      # The API port is checked with bash's /dev/tcp, invoking
+      # bash explicitly: CMD-SHELL uses /bin/sh (dash), which does not support it.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8686"]
       interval: 15s
       timeout: 5s
@@ -130,10 +130,10 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      # Retención 7d, igual que los logs (equivale al ttl:168h del stack viejo).
+      # 7d retention, same as the logs (equivalent to the old stack's ttl:168h).
       - --storage.tsdb.retention.time=7d
-      # Vector empuja las métricas por remote_write en vez de que Prometheus
-      # scrapee: así hay un solo pipeline (Vector) para todas las señales.
+      # Vector pushes the metrics via remote_write instead of Prometheus
+      # scraping: that way there is a single pipeline (Vector) for all signals.
       - --web.enable-remote-write-receiver
     ports:
       - "9090:9090"
@@ -155,7 +155,7 @@ services:
       - JAVA_OPTS=-Xms512m -Xmx512m
     ports:
       - "21890:21890"   # otel_trace_source (OTLP gRPC)
-      - "4900:4900"     # API de Data Prepper
+      - "4900:4900"     # Data Prepper API
     volumes:
       - ./data-prepper/pipelines.yaml:/usr/share/data-prepper/pipelines/pipelines.yaml:ro
       - ./data-prepper/data-prepper-config.yaml:/usr/share/data-prepper/config/data-prepper-config.yaml:ro
@@ -174,8 +174,8 @@ volumes:
 networks:
   observability:
     driver: bridge
-  # Red del stack principal (docker compose --project-directory <raíz>),
-  # para alcanzar glamour-api/glamour-pos cuando corran en contenedor.
+  # Network of the main stack (docker compose --project-directory <root>),
+  # to reach glamour-api/glamour-pos when they run in a container.
   glamour_default:
     external: true
     name: glamour_default

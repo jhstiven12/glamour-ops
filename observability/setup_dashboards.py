@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Crea los dashboards de GLAMOUR en OpenSearch Dashboards.
+"""Creates the GLAMOUR dashboards in OpenSearch Dashboards.
 
-Reemplaza los 10 dashboards de Grafana (ya eliminados) y los que
-quedaron a medias en HyperDX, donde eran tiles de tipo `search` en vez de
-agregaciones reales — el README del stack viejo lo admitía: "el JSON de
+It replaces the 10 Grafana dashboards (already removed) and the ones that
+were left half-done in HyperDX, where they were `search` tiles instead of
+real aggregations — the old stack's README admitted it: "el JSON de
 Grafana no mapea 1:1 al schema de HyperDX v2".
 
-Aquí cada panel es una agregación de verdad sobre logs-glamour-*.
+Here every panel is a real aggregation over logs-glamour-*.
 
-Se omite `glamour-sink`: medía el circuit breaker del sink Loki, que ya no
-existe. Su reemplazo es la alerta `log-pipeline-silent` de setup_alerts.py.
-Las métricas (RPS, latencia por PromQL) viven en Prometheus y se consultan
-desde la sección Metrics de OSD con el datasource `glamour-prometheus`.
+`glamour-sink` is left out: it measured the circuit breaker of the Loki sink,
+which no longer exists. Its replacement is the `log-pipeline-silent` alert in
+setup_alerts.py. The metrics (RPS, latency via PromQL) live in Prometheus and
+are queried from the Metrics section of OSD with the `glamour-prometheus` datasource.
 
-Idempotente: IDs deterministas + overwrite=true.
+Idempotent: deterministic IDs + overwrite=true.
 
-Uso:
+Usage:
     python3 ops/observability/setup_dashboards.py
 """
 
@@ -28,47 +28,47 @@ OSD_URL = "http://localhost:5601"
 INDEX_PATTERN_TITLE = "logs-glamour-*"
 HEADERS = {"Content-Type": "application/json", "osd-xsrf": "true"}
 
-# ── Paleta ─────────────────────────────────────────────────────────────────
+# ── Palette ────────────────────────────────────────────────────────────────
 #
-# Colores asignados a mano, no la paleta por defecto de OSD: así una misma
-# serie conserva su color en TODOS los paneles (sucursal-1 siempre verde,
-# online siempre morado), que es lo que permite leer el tablero de un vistazo
-# sin volver a consultar la leyenda en cada gráfica.
+# Colors assigned by hand, not OSD's default palette: that way the same
+# series keeps its color in ALL panels (sucursal-1 always green,
+# online always purple), which is what lets you read the board at a glance
+# without checking the legend again in every chart.
 #
-# Contraste verificado sobre fondo claro; ninguna pareja adyacente depende
-# sólo del tono para distinguirse.
-COLORES = {
-    # Puntos de venta
+# Contrast verified on a light background; no adjacent pair relies
+# on hue alone to be told apart.
+COLORS = {
+    # Branches (points of sale)
     "GARAGOA": "#00A98F", "GUATEQUE": "#F5A623",
     "sucursal-1": "#00A98F", "sucursal-2": "#F5A623",
-    # Canales
+    # Channels
     "Tienda online": "#7B61FF", "online": "#7B61FF", "pos": "#00A98F",
-    # Medios de pago
+    # Payment methods
     "cash": "#00A98F", "card": "#2E7CF6", "transfer": "#F5A623",
     "wompi": "#7B61FF", "mercadopago": "#00B8D9",
-    # Estados
+    # Statuses
     "completed": "#00A98F", "paid": "#00A98F",
     "voided": "#E5484D", "pending": "#F5A623",
 }
 
-# Secuencia para series sin color fijo (cajeros, rutas…).
-SECUENCIA = ["#2E7CF6", "#00A98F", "#7B61FF", "#F5A623", "#00B8D9",
+# Sequence for series without a fixed color (cashiers, routes…).
+SEQUENCE = ["#2E7CF6", "#00A98F", "#7B61FF", "#F5A623", "#00B8D9",
              "#E5484D", "#E86FBF", "#8B7355"]
 
 
 def ui_state(series=None, extra=None):
-    """uiStateJSON con los colores por serie.
+    """uiStateJSON with the colors per series.
 
-    Es la única vía en las visualizaciones clásicas de OSD para fijar el color
-    de una serie concreta; `params` sólo permite elegir un esquema completo.
+    It is the only way in OSD's classic visualizations to set the color
+    of a specific series; `params` only allows choosing a whole scheme.
     """
-    estado = {}
+    state = {}
     if series:
-        estado["vis"] = {"colors": {k: COLORES.get(k, SECUENCIA[i % len(SECUENCIA)])
-                                    for i, k in enumerate(series)}}
+        state["vis"] = {"colors": {k: COLORS.get(k, SEQUENCE[i % len(SEQUENCE)])
+                                   for i, k in enumerate(series)}}
     if extra:
-        estado.setdefault("vis", {}).update(extra)
-    return json.dumps(estado) if estado else "{}"
+        state.setdefault("vis", {}).update(extra)
+    return json.dumps(state) if state else "{}"
 
 
 COUNT = {"type": "count", "params": {}}
@@ -78,15 +78,15 @@ def avg(field):
     return {"type": "avg", "params": {"field": field}}
 
 
-def suma(field):
+def sum_of(field):
     return {"type": "sum", "params": {"field": field}}
 
 
-def pctl(field, pct):
+def percentile(field, pct):
     return {"type": "percentiles", "params": {"field": field, "percents": [pct]}}
 
 
-# ── constructores de visualizaciones ───────────────────────────────────────
+# ── visualization builders ─────────────────────────────────────────────────
 
 def _search_source(query):
     return json.dumps(
@@ -132,9 +132,9 @@ def metric_vis(vid, title, index_id, query="", metric=None, color=None):
                 "percentageMode": False,
                 "useRanges": False,
                 "colorSchema": "Green to Red",
-                # El color va en el NÚMERO, no en el fondo: un mosaico de
-                # tarjetas de colores sólidos compite con las gráficas y
-                # cansa; el dato coloreado guía la vista sin gritar.
+                # The color goes on the NUMBER, not the background: a mosaic of
+                # solid-colored cards competes with the charts and is
+                # tiring; the colored figure guides the eye without shouting.
                 "metricColorMode": "Labels",
                 "colorsRange": [{"from": 0, "to": 10000000000}],
                 "labels": {"show": True},
@@ -154,7 +154,7 @@ def metric_vis(vid, title, index_id, query="", metric=None, color=None):
 
 
 def histogram_vis(vid, title, index_id, query="", group_field=None, metric=None,
-                  tipo="histogram", series=None, apilado=True):
+                  chart_type="histogram", series=None, stacked=True):
     aggs = [dict(metric or COUNT, id="1", enabled=True, schema="metric")]
     aggs.append(
         {
@@ -224,14 +224,14 @@ def histogram_vis(vid, title, index_id, query="", group_field=None, metric=None,
             "seriesParams": [
                 {
                     "show": True,
-                    "type": tipo,                       # histogram | area | line
-                    "mode": "stacked" if apilado else "normal",
+                    "type": chart_type,                 # histogram | area | line
+                    "mode": "stacked" if stacked else "normal",
                     "data": {"label": title, "id": "1"},
                     "valueAxis": "ValueAxis-1",
                     "drawLinesBetweenPoints": True,
                     "lineWidth": 2,
-                    "showCircles": tipo != "histogram",
-                    "interpolate": "cardinal",           # curva suave en áreas
+                    "showCircles": chart_type != "histogram",
+                    "interpolate": "cardinal",           # smooth curve in areas
                 }
             ],
             "addTooltip": True,
@@ -291,7 +291,7 @@ def table_vis(vid, title, index_id, bucket_field, query="", size=20, metrics=Non
 
 
 def pie_vis(vid, title, index_id, bucket_field, query="", size=8, series=None,
-            donut=True, leyenda="bottom"):
+            donut=True, legend="bottom"):
     state = {
         "title": title,
         "type": "pie",
@@ -316,10 +316,10 @@ def pie_vis(vid, title, index_id, bucket_field, query="", size=8, series=None,
             "type": "pie",
             "addTooltip": True,
             "addLegend": True,
-            "legendPosition": leyenda,
+            "legendPosition": legend,
             "isDonut": donut,
-            # Porcentaje sobre el propio gráfico: evita ir y volver a la
-            # leyenda para saber cuánto pesa cada porción.
+            # Percentage on the chart itself: avoids going back and forth to the
+            # legend to know how much each slice weighs.
             "labels": {"show": True, "values": True, "last_level": True,
                        "truncate": 100, "valuesFormat": "percent"},
         },
@@ -327,11 +327,11 @@ def pie_vis(vid, title, index_id, bucket_field, query="", size=8, series=None,
     return _vis(vid, title, state, index_id, query, ui_state(series))
 
 
-def barras_vis(vid, title, index_id, bucket_field, query="", size=8, metric=None,
-               series=None, horizontal=True):
-    """Ranking en barras. Horizontal por defecto: las etiquetas se leen sin
-    girar la cabeza, que es el problema de las barras verticales cuando el
-    nombre es más largo que dos palabras."""
+def bar_vis(vid, title, index_id, bucket_field, query="", size=8, metric=None,
+            series=None, horizontal=True):
+    """Bar ranking. Horizontal by default: the labels are read without
+    tilting your head, which is the problem with vertical bars when the
+    name is longer than two words."""
     state = {
         "title": title,
         "type": "horizontal_bar" if horizontal else "histogram",
@@ -365,8 +365,8 @@ def barras_vis(vid, title, index_id, bucket_field, query="", size=8, metric=None
                 "drawLinesBetweenPoints": True, "lineWidth": 2, "showCircles": False,
             }],
             "addTooltip": True,
-            "addLegend": False,           # con una sola serie la leyenda sobra
-            "labels": {"show": True},     # el valor sobre cada barra
+            "addLegend": False,           # with a single series the legend is redundant
+            "labels": {"show": True},     # the value on each bar
             "times": [], "addTimeMarker": False,
             "thresholdLine": {"show": False, "value": 10, "width": 1,
                               "style": "full", "color": "#E5484D"},
@@ -375,15 +375,15 @@ def barras_vis(vid, title, index_id, bucket_field, query="", size=8, metric=None
     return _vis(vid, title, state, index_id, query, ui_state(series))
 
 
-# ── definición de los dashboards ───────────────────────────────────────────
+# ── dashboard definitions ──────────────────────────────────────────────────
 #
-# (slug, título, descripción, [paneles]) — cada panel es (constructor, kwargs).
-# El layout se calcula automáticamente: 2 columnas de 24 unidades.
+# (slug, title, description, [panels]) — each panel is (builder, kwargs).
+# The layout is computed automatically: 2 columns of 24 units.
 
 def build_all(index_id):
     D = []
 
-    # 1. Command Center — la vista de un vistazo
+    # 1. Command Center — the at-a-glance view
     D.append((
         "command-center", "GLAMOUR — Command Center",
         "Salud general: volumen, errores, latencia y reparto por servicio.",
@@ -394,11 +394,11 @@ def build_all(index_id):
             histogram_vis("gl-cc-4", "Requests por servicio", index_id, "component:http", "service"),
             histogram_vis("gl-cc-5", "Errores en el tiempo", index_id, "status >= 400", "status"),
             table_vis("gl-cc-6", "Rutas más lentas", index_id, "route", "component:http", 15,
-                      [avg("duration_ms"), pctl("duration_ms", 95)]),
+                      [avg("duration_ms"), percentile("duration_ms", 95)]),
         ],
     ))
 
-    # 2. Errores y latencia
+    # 2. Errors and latency
     D.append((
         "errors-latency", "GLAMOUR — Errores y Latencia",
         "5xx, 4xx y percentiles de latencia por ruta y servicio.",
@@ -409,11 +409,11 @@ def build_all(index_id):
             histogram_vis("gl-el-4", "4xx en el tiempo", index_id, "status >= 400 and status < 500", "status"),
             table_vis("gl-el-5", "Rutas con más errores", index_id, "route", "status >= 400", 20),
             table_vis("gl-el-6", "p95 / p99 por ruta", index_id, "route", "component:http", 20,
-                      [pctl("duration_ms", 95), pctl("duration_ms", 99)]),
+                      [percentile("duration_ms", 95), percentile("duration_ms", 99)]),
         ],
     ))
 
-    # 3. Requests y códigos de estado
+    # 3. Requests and status codes
     D.append((
         "requests-status", "GLAMOUR — Requests y Códigos de Estado",
         "Volumen por status, método y ruta.",
@@ -426,7 +426,7 @@ def build_all(index_id):
         ],
     ))
 
-    # 4. Servicios
+    # 4. Services
     D.append((
         "services", "GLAMOUR — Servicios",
         "Throughput, latencia y errores desglosados por servicio.",
@@ -434,13 +434,13 @@ def build_all(index_id):
             pie_vis("gl-sv-1", "Volumen por servicio", index_id, "service"),
             histogram_vis("gl-sv-2", "Throughput por servicio", index_id, "", "service"),
             table_vis("gl-sv-3", "Resumen por servicio", index_id, "service", "", 10,
-                      [avg("duration_ms"), pctl("duration_ms", 95)]),
+                      [avg("duration_ms"), percentile("duration_ms", 95)]),
             histogram_vis("gl-sv-4", "Bytes enviados", index_id, "component:http", "service",
                           avg("bytes_sent")),
         ],
     ))
 
-    # 5. Logs en vivo
+    # 5. Live logs
     D.append((
         "live-logs", "GLAMOUR — Logs en Vivo",
         "Volumen por nivel y desglose para tail rápido. Para el detalle, usar Discover.",
@@ -454,7 +454,7 @@ def build_all(index_id):
         ],
     ))
 
-    # 6. Auditoría de PII
+    # 6. PII audit
     D.append((
         "pii-audit", "GLAMOUR — Auditoría de PII",
         "Redacciones aplicadas. Una tarjeta redactada SIEMPRE es un bug: "
@@ -472,7 +472,7 @@ def build_all(index_id):
         ],
     ))
 
-    # 7. Trazabilidad — correlación entre señales
+    # 7. Tracing — correlation between signals
     D.append((
         "tracing", "GLAMOUR — Trazabilidad",
         "Cobertura de trace_id en los logs. Copiar un trace_id y pegarlo en "
@@ -486,7 +486,7 @@ def build_all(index_id):
         ],
     ))
 
-    # 8. Checkout y pagos
+    # 8. Checkout and payments
     D.append((
         "checkout", "GLAMOUR — Checkout y Pagos",
         "Salud de las rutas críticas de compra: checkout, órdenes y pagos.",
@@ -516,66 +516,66 @@ def build_all(index_id):
         ],
     ))
 
-    # 10. Pedidos — ecommerce vs POS, segmentado por punto de venta
+    # 10. Orders — ecommerce vs POS, segmented by point of sale
     #
-    # Se alimenta de los eventos de negocio (component:business) que emiten los
-    # backends, NO de los logs HTTP: contar peticiones a POST /sales no es
-    # contar ventas — un reintento, un 500 o una venta rechazada golpean la
-    # misma ruta. Ver pkg/observability/business.go.
+    # It is fed by the business events (component:business) the backends
+    # emit, NOT by the HTTP logs: counting requests to POST /sales is not
+    # counting sales — a retry, a 500 or a rejected sale hit the
+    # same route. See pkg/observability/business.go.
     #
-    # Se agrupa por `branch_name` (GARAGOA, GUATEQUE) y no por el slug: en una
-    # gráfica "sucursal-1" no le dice nada a quien la mira. El slug sigue en el
-    # índice para filtrar de forma estable si el negocio renombra el local.
-    SUCURSALES = ["GARAGOA", "GUATEQUE"]
-    CANALES = ["pos", "online"]
+    # It is grouped by `branch_name` (GARAGOA, GUATEQUE) and not by the slug: in a
+    # chart "sucursal-1" means nothing to whoever looks at it. The slug stays in the
+    # index to filter reliably if the business renames the store.
+    BRANCHES = ["GARAGOA", "GUATEQUE"]
+    CHANNELS = ["pos", "online"]
     POS = "component:business and event:pos_sale"
     ONLINE = "component:business and event:order_paid"
-    VENTAS = "component:business and (event:pos_sale or event:order_paid)"
+    SALES = "component:business and (event:pos_sale or event:order_paid)"
 
     D.append((
         "pedidos", "GLAMOUR — Pedidos por Canal y Sucursal",
         "Ventas de caja y pedidos online. El POS se segmenta por punto de "
         "venta; los pedidos web no tienen sucursal por definición.",
         [
-            # Fila de indicadores: verde lo que suma, rojo lo que resta.
+            # Indicator row: green for what adds, red for what subtracts.
             metric_vis("gl-pd-1", "Ventas en caja", index_id, POS, color="#00A98F"),
             metric_vis("gl-pd-2", "Pedidos online", index_id, ONLINE, color="#7B61FF"),
             metric_vis("gl-pd-3", "Ventas anuladas", index_id,
                        "component:business and event:pos_sale_void", color="#E5484D"),
             metric_vis("gl-pd-4", "Ingresos en caja (COP)", index_id, POS,
-                       suma("total"), color="#00A98F"),
+                       sum_of("total"), color="#00A98F"),
             metric_vis("gl-pd-5", "Ingresos online (COP)", index_id, ONLINE,
-                       suma("total"), color="#7B61FF"),
-            metric_vis("gl-pd-6", "Ticket promedio (COP)", index_id, VENTAS,
+                       sum_of("total"), color="#7B61FF"),
+            metric_vis("gl-pd-6", "Ticket promedio (COP)", index_id, SALES,
                        avg("total"), color="#2E7CF6"),
 
-            # Reparto: donuts con porcentaje sobre el propio gráfico.
-            pie_vis("gl-pd-7", "Reparto por canal", index_id, "channel", VENTAS,
-                    series=CANALES),
+            # Breakdown: donuts with the percentage on the chart itself.
+            pie_vis("gl-pd-7", "Reparto por canal", index_id, "channel", SALES,
+                    series=CHANNELS),
             pie_vis("gl-pd-8", "Ventas por punto de venta", index_id, "branch_name",
-                    POS, series=SUCURSALES),
+                    POS, series=BRANCHES),
 
-            # Evolución: área apilada, más legible que barras para comparar
-            # la contribución de cada sucursal a lo largo del día.
+            # Trend: stacked area, more readable than bars to compare
+            # each branch's contribution throughout the day.
             histogram_vis("gl-pd-9", "Ventas en el tiempo, por sucursal", index_id,
-                          POS, "branch_name", tipo="area", series=SUCURSALES),
+                          POS, "branch_name", chart_type="area", series=BRANCHES),
             histogram_vis("gl-pd-10", "Ingresos por sucursal (COP)", index_id,
-                          POS, "branch_name", suma("total"), tipo="area",
-                          series=SUCURSALES),
+                          POS, "branch_name", sum_of("total"), chart_type="area",
+                          series=BRANCHES),
             histogram_vis("gl-pd-11", "Caja vs online en el tiempo", index_id,
-                          VENTAS, "channel", tipo="area", series=CANALES),
+                          SALES, "channel", chart_type="area", series=CHANNELS),
 
-            # Rankings en barras horizontales: las etiquetas se leen derechas.
-            barras_vis("gl-pd-12", "Ingresos por punto de venta (COP)", index_id,
-                       "branch_name", POS, 10, suma("total"), series=SUCURSALES),
-            barras_vis("gl-pd-13", "Medios de pago por ingreso (COP)", index_id,
-                       "payment_method", VENTAS, 10, suma("total")),
-            barras_vis("gl-pd-14", "Cajeros por ingreso (COP)", index_id,
-                       "cashier_name", POS, 8, suma("total")),
+            # Rankings in horizontal bars: the labels read upright.
+            bar_vis("gl-pd-12", "Ingresos por punto de venta (COP)", index_id,
+                    "branch_name", POS, 10, sum_of("total"), series=BRANCHES),
+            bar_vis("gl-pd-13", "Medios de pago por ingreso (COP)", index_id,
+                    "payment_method", SALES, 10, sum_of("total")),
+            bar_vis("gl-pd-14", "Cajeros por ingreso (COP)", index_id,
+                    "cashier_name", POS, 8, sum_of("total")),
 
-            # Detalle numérico, para cuando la gráfica no basta.
+            # Numeric detail, for when the chart is not enough.
             table_vis("gl-pd-15", "Detalle por punto de venta", index_id, "branch_name",
-                      POS, 10, [suma("total"), avg("total"), suma("item_count")]),
+                      POS, 10, [sum_of("total"), avg("total"), sum_of("item_count")]),
         ],
     ))
 
@@ -583,7 +583,7 @@ def build_all(index_id):
 
 
 def layout(panels):
-    """2 columnas de 24 unidades; los `metric` van en fila de 3."""
+    """2 columns of 24 units; the `metric` panels go in rows of 3."""
     out, x, y = [], 0, 0
     for i, p in enumerate(panels):
         is_metric = '"type": "metric"' in p["attributes"]["visState"]
@@ -632,8 +632,8 @@ def find_index_pattern():
 def main():
     index_id = find_index_pattern()
     if not index_id:
-        print(f"✗ no existe el index pattern '{INDEX_PATTERN_TITLE}'. "
-              f"Corre primero ops/observability/bootstrap.sh")
+        print(f"✗ the index pattern '{INDEX_PATTERN_TITLE}' does not exist. "
+              f"Run ops/observability/bootstrap.sh first")
         return 1
     print(f"index pattern: {index_id}\n")
 
@@ -665,7 +665,7 @@ def main():
             }
         )
 
-    # _bulk_create con overwrite → idempotente
+    # _bulk_create with overwrite → idempotent
     status, body = api(
         "POST", "/api/saved_objects/_bulk_create?overwrite=true", objects
     )
@@ -681,7 +681,7 @@ def main():
             print(f"  ✓ {o['attributes']['title']}")
             ok += 1
 
-    print(f"\n{ok} dashboards, {fail} errores")
+    print(f"\n{ok} dashboards, {fail} errors")
     print(f"→ {OSD_URL}/app/dashboards")
     return 1 if fail else 0
 

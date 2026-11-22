@@ -1,10 +1,10 @@
-# Prometheus sólo almacena: no scrapea nada por su cuenta.
+# Prometheus only stores: it scrapes nothing on its own.
 #
-# Vector hace el scrape de /metrics de glamour-api y glamour-pos y empuja
-# las series aquí por remote_write (ver vector/vector.yaml). Un único
-# pipeline para las tres señales — que es el punto de usar Vector.
+# Vector scrapes /metrics from glamour-api and glamour-pos and pushes
+# the series here via remote_write (see vector/vector.yaml). A single
+# pipeline for the three signals — which is the point of using Vector.
 #
-# El receptor de remote_write se habilita por flag en el compose:
+# The remote_write receiver is enabled by a flag in the compose:
 #   --web.enable-remote-write-receiver
 
 global:
@@ -15,7 +15,7 @@ global:
     env: development
 
 scrape_configs:
-  # Auto-scrape: útil para saber si el propio Prometheus está sano.
+  # Self-scrape: useful to know whether Prometheus itself is healthy.
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]

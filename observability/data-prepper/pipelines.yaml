@@ -1,28 +1,28 @@
 # ═══════════════════════════════════════════════════════════════════════════
-#  Data Prepper — SÓLO trazas
+#  Data Prepper — traces ONLY
 #
-#  Los logs y las métricas los maneja Vector. Data Prepper existe aquí por
-#  una razón concreta: la UI de Trace Analytics de OpenSearch (waterfall +
-#  mapa de servicios) sólo funciona con los índices que genera este
-#  pipeline — `otel-v1-apm-span-*` y `otel-v1-apm-service-map`. El mapa de
-#  servicios exige agregar relaciones entre spans, algo que Vector con VRL
-#  no resuelve de forma razonable.
+#  Logs and metrics are handled by Vector. Data Prepper exists here for
+#  one concrete reason: OpenSearch's Trace Analytics UI (waterfall +
+#  service map) only works with the indices this pipeline
+#  generates — `otel-v1-apm-span-*` and `otel-v1-apm-service-map`. The service
+#  map requires aggregating relationships between spans, something Vector with VRL
+#  does not solve reasonably.
 #
-#  Los backends Go exportan spans por OTLP/gRPC a :21890
-#  (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, ver Fase 4).
+#  The Go backends export spans via OTLP/gRPC to :21890
+#  (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, see Phase 4).
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Recibe los spans y los reparte a los dos pipelines de proceso.
+# Receives the spans and distributes them to the two processing pipelines.
 entry-pipeline:
   delay: "100"
   source:
     otel_trace_source:
       ssl: false
       port: 21890
-      # Acepta además OTLP/HTTP en el mismo puerto (POST protobuf sin el
-      # framing de gRPC). Lo necesita Kong: su plugin opentelemetry solo habla
-      # OTLP/HTTP, y sin esto sus trazas no tendrían dónde aterrizar —los
-      # backends Go siguen usando gRPC contra este mismo source.
+      # Also accepts OTLP/HTTP on the same port (protobuf POST without the
+      # gRPC framing). Kong needs it: its opentelemetry plugin only speaks
+      # OTLP/HTTP, and without this its traces would have nowhere to land —the
+      # Go backends keep using gRPC against this same source.
       unframed_requests: true
   buffer:
     bounded_blocking:
@@ -34,7 +34,7 @@ entry-pipeline:
     - pipeline:
         name: "service-map-pipeline"
 
-# Spans individuales → alimenta el waterfall y la búsqueda de trazas.
+# Individual spans → feeds the waterfall and the trace search.
 raw-trace-pipeline:
   source:
     pipeline:
@@ -47,9 +47,9 @@ raw-trace-pipeline:
         insecure: true
         index_type: trace-analytics-raw
 
-# Relaciones entre servicios → alimenta el mapa de servicios.
-# El `window_duration` es la ventana en la que se correlacionan spans
-# padre/hijo para inferir una arista del mapa.
+# Relationships between services → feeds the service map.
+# `window_duration` is the window in which parent/child spans are
+# correlated to infer an edge of the map.
 service-map-pipeline:
   delay: "100"
   source:

@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 #
-# Bootstrap del stack de observabilidad de GLAMOUR.
+# Bootstrap of the GLAMOUR observability stack.
 #
-# Idempotente: se puede correr las veces que haga falta. Aplica:
-#   1. Index template de logs        (mappings de logs-glamour-*)
-#   2. Política ISM                  (retención 7d)
-#   3. Datasource Prometheus en OSD  (para métricas con PromQL)
-#   4. Index patterns en OSD         (logs-glamour-*, otel-v1-apm-span-*)
+# Idempotent: it can be run as many times as needed. It applies:
+#   1. Logs index template           (mappings of logs-glamour-*)
+#   2. ISM policy                    (7d retention)
+#   3. Prometheus datasource in OSD  (for metrics with PromQL)
+#   4. Index patterns in OSD         (logs-glamour-*, otel-v1-apm-span-*)
 #
-# Uso:
+# Usage:
 #   ./ops/observability/bootstrap.sh
 #
 # Variables:
 #   OPENSEARCH_URL   default http://localhost:9200
 #   OSD_URL          default http://localhost:5601
-#   PROMETHEUS_URL   default http://prometheus:9090   (resuelto desde OSD)
+#   PROMETHEUS_URL   default http://prometheus:9090   (resolved from OSD)
 
 set -uo pipefail
 
@@ -34,30 +34,30 @@ step() { echo -e "\n${C_CYAN}▸ $*${N}"; }
 
 FAILURES=0
 
-# wait_for <url> <nombre> [intentos]
+# wait_for <url> <name> [tries]
 wait_for() {
   local url=$1 name=$2 tries=${3:-40}
   local i=0
   while (( i < tries )); do
     if curl -fsS -o /dev/null "$url" 2>/dev/null; then
-      ok "$name responde"
+      ok "$name is responding"
       return 0
     fi
     (( i++ ))
     sleep 3
   done
-  err "$name no respondió tras $(( tries * 3 ))s ($url)"
+  err "$name did not respond after $(( tries * 3 ))s ($url)"
   (( FAILURES++ ))
   return 1
 }
 
-# saved_object_exists <tipo> <título>
+# saved_object_exists <type> <title>
 #
-# Lista TODOS los saved objects del tipo y compara títulos en Python. No se
-# usa el parámetro `search` de la API: con títulos que contienen `*` (los
-# index patterns) el wildcard se interpreta como comodín de búsqueda y
-# devuelve 0 resultados, lo que hacía que el script creara duplicados en
-# cada corrida.
+# Lists ALL the saved objects of the type and compares titles in Python. The
+# API's `search` parameter is not used: with titles that contain `*` (the
+# index patterns) the wildcard is interpreted as a search wildcard and
+# returns 0 results, which made the script create duplicates on
+# every run.
 saved_object_exists() {
   local type=$1 title=$2
   curl -sS -G "${OSD_URL}/api/saved_objects/_find" \
@@ -74,7 +74,7 @@ sys.exit(0 if any(o.get("attributes", {}).get("title") == want for o in objs) el
 '
 }
 
-# put_json <método> <url> <archivo> <descripción>
+# put_json <method> <url> <file> <description>
 put_json() {
   local method=$1 url=$2 file=$3 desc=$4
   local code
@@ -92,45 +92,45 @@ put_json() {
   return 1
 }
 
-echo -e "${C_CYAN}═══ Bootstrap observabilidad GLAMOUR ═══${N}"
+echo -e "${C_CYAN}═══ GLAMOUR observability bootstrap ═══${N}"
 echo -e "${C_GRAY}  OpenSearch: ${OPENSEARCH_URL}${N}"
 echo -e "${C_GRAY}  Dashboards: ${OSD_URL}${N}"
 
-# ── 1. Esperar a que los servicios estén arriba ────────────────────────────
-step "Esperando servicios"
+# ── 1. Wait for the services to be up ──────────────────────────────────────
+step "Waiting for services"
 wait_for "${OPENSEARCH_URL}/_cluster/health" "OpenSearch"
 wait_for "${OSD_URL}/api/status" "OpenSearch Dashboards"
 
-# ── 2. Index template de logs ──────────────────────────────────────────────
-step "Index template de logs"
+# ── 2. Logs index template ─────────────────────────────────────────────────
+step "Logs index template"
 put_json PUT "${OPENSEARCH_URL}/_index_template/logs-glamour" \
   "${SCRIPT_DIR}/opensearch/index-templates/logs-glamour.json" \
-  "template logs-glamour aplicado"
+  "template logs-glamour applied"
 
-# Ventas: índice aparte, SIN la política ISM de 7 días — un histórico contable
-# no puede autodestruirse cada semana.
+# Sales: a separate index, WITHOUT the 7-day ISM policy — an accounting history
+# cannot self-destruct every week.
 put_json PUT "${OPENSEARCH_URL}/_index_template/ventas-glamour" \
   "${SCRIPT_DIR}/opensearch/index-templates/ventas-glamour.json" \
-  "template ventas-glamour aplicado"
+  "template ventas-glamour applied"
 
-# Trazas: forzar 0 réplicas. Data Prepper crea sus índices con 1, que en un
-# cluster de un solo nodo queda sin asignar y deja el estado en 'yellow'.
+# Traces: force 0 replicas. Data Prepper creates its indices with 1, which in a
+# single-node cluster stays unassigned and leaves the status at 'yellow'.
 put_json PUT "${OPENSEARCH_URL}/_index_template/glamour-traces-replicas" \
   "${SCRIPT_DIR}/opensearch/index-templates/traces-replicas.json" \
-  "template de réplicas de trazas aplicado"
+  "trace replicas template applied"
 
-# Los índices ya creados no heredan la plantilla: se ajustan en caliente.
+# Indices already created do not inherit the template: they are adjusted live.
 curl -sS -o /dev/null -X PUT "${OPENSEARCH_URL}/otel-v1-apm-span-*,otel-v1-apm-service-map/_settings" \
   -H 'Content-Type: application/json' \
   -d '{"index":{"number_of_replicas":0}}' 2>/dev/null \
-  && ok "réplicas ajustadas en los índices de trazas existentes"
+  && ok "replicas adjusted on the existing trace indices"
 
-# ── 3. Política ISM de retención ───────────────────────────────────────────
+# ── 3. ISM retention policy ────────────────────────────────────────────────
 #
-# La API de ISM devuelve 409 si la política ya existe: en ese caso hay que
-# actualizarla pasando seq_no/primary_term. Se resuelve leyendo la versión
-# actual y reintentando con los parámetros de concurrencia.
-step "Política de retención (7d)"
+# The ISM API returns 409 if the policy already exists: in that case it has to
+# be updated by passing seq_no/primary_term. It is solved by reading the current
+# version and retrying with the concurrency parameters.
+step "Retention policy (7d)"
 ISM_URL="${OPENSEARCH_URL}/_plugins/_ism/policies/glamour-logs-retention"
 ISM_FILE="${SCRIPT_DIR}/opensearch/ism-policies/logs-retention.json"
 
@@ -140,22 +140,22 @@ if echo "$existing" | grep -q '"_seq_no"'; then
   primary_term=$(echo "$existing" | python3 -c 'import json,sys; print(json.load(sys.stdin)["_primary_term"])' 2>/dev/null)
   if [[ -n "$seq_no" && -n "$primary_term" ]]; then
     put_json PUT "${ISM_URL}?if_seq_no=${seq_no}&if_primary_term=${primary_term}" \
-      "$ISM_FILE" "política actualizada (seq_no=${seq_no})"
+      "$ISM_FILE" "policy updated (seq_no=${seq_no})"
   else
-    warn "no se pudo leer seq_no; política existente sin cambios"
+    warn "could not read seq_no; existing policy left unchanged"
   fi
 else
-  put_json PUT "$ISM_URL" "$ISM_FILE" "política creada"
+  put_json PUT "$ISM_URL" "$ISM_FILE" "policy created"
 fi
 
-# ── 4. Datasource Prometheus en OSD ────────────────────────────────────────
+# ── 4. Prometheus datasource in OSD ────────────────────────────────────────
 #
-# Permite consultar métricas con PromQL desde la sección Metrics de OSD.
-# El saved object es de tipo `data-source`; se busca por título para no
-# duplicarlo en cada corrida.
-step "Datasource Prometheus en Dashboards"
+# Allows querying metrics with PromQL from the Metrics section of OSD.
+# The saved object is of type `data-source`; it is looked up by title so it is
+# not duplicated on every run.
+step "Prometheus datasource in Dashboards"
 if saved_object_exists "data-source" "glamour-prometheus"; then
-  ok "datasource Prometheus ya existía"
+  ok "Prometheus datasource already existed"
 else
   code=$(curl -sS -o /tmp/bootstrap-resp.json -w '%{http_code}' \
     -X POST "${OSD_URL}/api/saved_objects/data-source" \
@@ -171,22 +171,22 @@ else
       }
     }" 2>/dev/null)
   if [[ "$code" =~ ^2 ]]; then
-    ok "datasource Prometheus registrado"
+    ok "Prometheus datasource registered"
   else
-    # No es fatal: los dashboards de logs funcionan igual, y el datasource
-    # se puede crear a mano en Dashboards → Data sources.
-    warn "no se pudo registrar el datasource (HTTP $code) — crearlo a mano en OSD"
+    # Not fatal: the logs dashboards work just the same, and the datasource
+    # can be created by hand in Dashboards → Data sources.
+    warn "could not register the datasource (HTTP $code) — create it by hand in OSD"
     echo -e "    ${C_GRAY}$(head -c 300 /tmp/bootstrap-resp.json)${N}"
   fi
 fi
 
-# ── 5. Index patterns en OSD ───────────────────────────────────────────────
+# ── 5. Index patterns in OSD ───────────────────────────────────────────────
 step "Index patterns"
 create_index_pattern() {
   local pattern=$1 time_field=$2
 
   if saved_object_exists "index-pattern" "$pattern"; then
-    ok "index pattern ${pattern} ya existía"
+    ok "index pattern ${pattern} already existed"
     return 0
   fi
 
@@ -197,9 +197,9 @@ create_index_pattern() {
     -H 'osd-xsrf: true' \
     -d "{\"attributes\":{\"title\":\"${pattern}\",\"timeFieldName\":\"${time_field}\"}}" 2>/dev/null)
   if [[ "$code" =~ ^2 ]]; then
-    ok "index pattern ${pattern} creado"
+    ok "index pattern ${pattern} created"
   else
-    warn "index pattern ${pattern} no creado (HTTP $code) — suele ser porque aún no hay datos"
+    warn "index pattern ${pattern} not created (HTTP $code) — usually because there is no data yet"
   fi
 }
 
@@ -208,79 +208,79 @@ create_index_pattern "ventas-glamour-*" "timestamp"
 create_index_pattern "otel-v1-apm-span-*" "startTime"
 
 
-# ── 6. Refrescar la lista de campos de los index patterns ──────────────────
+# ── 6. Refresh the field list of the index patterns ────────────────────────
 #
-# OSD guarda en el saved object una COPIA de los campos del índice. Añadir un
-# campo al mapping no la actualiza: los paneles que lo usen fallan con
-# "Could not locate that index-pattern-field (id: …)". Pasa cada vez que se
-# añade un campo nuevo (p. ej. los de eventos de negocio), así que el refresco
-# va aquí y no en un paso manual que se olvida.
-step "Refrescando campos de los index patterns"
-refrescar_campos() {
-  local patron=$1
+# OSD stores in the saved object a COPY of the index fields. Adding a
+# field to the mapping does not update it: the panels that use it fail with
+# "Could not locate that index-pattern-field (id: …)". It happens every time a
+# new field is added (e.g. the business event ones), so the refresh
+# goes here and not in a manual step that gets forgotten.
+step "Refreshing index pattern fields"
+refresh_fields() {
+  local pattern=$1
 
   local id
   id=$(curl -sS -G "${OSD_URL}/api/saved_objects/_find" \
         --data-urlencode 'type=index-pattern' --data-urlencode 'per_page=1000' 2>/dev/null \
-      | PATRON="$patron" python3 -c '
+      | PATTERN="$pattern" python3 -c '
 import json, os, sys
 try:
     objs = json.load(sys.stdin).get("saved_objects", [])
 except Exception:
     sys.exit(0)
-want = os.environ["PATRON"]
+want = os.environ["PATTERN"]
 for o in objs:
     if o.get("attributes", {}).get("title") == want:
         print(o["id"]); break
 ')
   if [[ -z "$id" ]]; then
-    warn "index pattern ${patron} no existe todavía"
+    warn "index pattern ${pattern} does not exist yet"
     return 0
   fi
 
-  # Lista de campos derivada del mapping actual del índice.
-  local campos
-  campos=$(curl -sS -G "${OSD_URL}/api/index_patterns/_fields_for_wildcard" \
-            --data-urlencode "pattern=${patron}" \
+  # Field list derived from the index's current mapping.
+  local fields
+  fields=$(curl -sS -G "${OSD_URL}/api/index_patterns/_fields_for_wildcard" \
+            --data-urlencode "pattern=${pattern}" \
             --data-urlencode 'meta_fields=_source' --data-urlencode 'meta_fields=_id' \
             --data-urlencode 'meta_fields=_type' --data-urlencode 'meta_fields=_index' \
             --data-urlencode 'meta_fields=_score' 2>/dev/null \
           | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["fields"]))' 2>/dev/null)
-  if [[ -z "$campos" ]]; then
-    warn "no se pudo leer el mapping de ${patron} (¿aún sin índices?)"
+  if [[ -z "$fields" ]]; then
+    warn "could not read the mapping of ${pattern} (no indices yet?)"
     return 0
   fi
 
   local n
-  n=$(echo "$campos" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+  n=$(echo "$fields" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
 
   local code
   code=$(python3 -c '
 import json, sys
 print(json.dumps({"attributes": {"fields": sys.stdin.read()}}))
-' <<< "$campos" | curl -sS -o /tmp/bootstrap-resp.json -w '%{http_code}' \
+' <<< "$fields" | curl -sS -o /tmp/bootstrap-resp.json -w '%{http_code}' \
       -X PUT "${OSD_URL}/api/saved_objects/index-pattern/${id}" \
       -H 'Content-Type: application/json' -H 'osd-xsrf: true' --data-binary @- 2>/dev/null)
 
   if [[ "$code" =~ ^2 ]]; then
-    ok "${patron}: ${n} campos"
+    ok "${pattern}: ${n} fields"
   else
-    err "${patron}: no se pudo refrescar (HTTP $code)"
+    err "${pattern}: could not refresh (HTTP $code)"
     echo -e "    ${C_GRAY}$(head -c 300 /tmp/bootstrap-resp.json)${N}"
     (( FAILURES++ ))
   fi
 }
 
-refrescar_campos "logs-glamour-*"
-refrescar_campos "ventas-glamour-*"
-refrescar_campos "otel-v1-apm-span-*"
+refresh_fields "logs-glamour-*"
+refresh_fields "ventas-glamour-*"
+refresh_fields "otel-v1-apm-span-*"
 
-# ── Resumen ────────────────────────────────────────────────────────────────
+# ── Summary ────────────────────────────────────────────────────────────────
 echo
 if (( FAILURES == 0 )); then
-  echo -e "${C_GREEN}✓ Bootstrap completo${N}"
+  echo -e "${C_GREEN}✓ Bootstrap complete${N}"
   echo -e "  ${C_CYAN}UI:${N} ${OSD_URL}"
 else
-  echo -e "${C_RED}✗ Bootstrap terminó con ${FAILURES} error(es)${N}"
+  echo -e "${C_RED}✗ Bootstrap finished with ${FAILURES} error(s)${N}"
   exit 1
 fi
