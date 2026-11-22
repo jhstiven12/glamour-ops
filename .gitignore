@@ -16,7 +16,7 @@ trendy_*.xlsx
 .env
 node_modules/
 
-# Producción: datos del despliegue y archivos generados por instalar.sh
+# Producción: datos del despliegue y archivos generados por install.sh
 produccion/datos.env
 produccion/generado/
 # …pero la marca de Authentik sí se versiona (el servidor la necesita)

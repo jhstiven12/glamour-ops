@@ -1,6 +1,6 @@
 # Despliegue a producción de GLAMOUR 1.0 — traspaso al agente instalador
 
-> **Para el agente que instala:** este documento es tu guía completa. Síguelo en orden. El script `instalar.sh` hace el trabajo pesado; tu tarea es preparar el servidor, ejecutarlo, verificar cada paso y entregar. Si algo no coincide con lo descrito aquí, **detente y avisa** en vez de improvisar.
+> **Para el agente que instala:** este documento es tu guía completa. Síguelo en orden. El script `install.sh` hace el trabajo pesado; tu tarea es preparar el servidor, ejecutarlo, verificar cada paso y entregar. Si algo no coincide con lo descrito aquí, **detente y avisa** en vez de improvisar.
 
 ## 1. Qué se instala
 
@@ -83,11 +83,11 @@ cd ops/produccion
 cp .env.prod.example datos.env
 nano datos.env        # IP_PUBLICA, ADMIN_EMAIL y CORREO_LETSENCRYPT (las REF_* ya traen las versiones)
 
-sudo -E ./instalar.sh --lista     # ver los 14 pasos
-sudo -E ./instalar.sh             # -E conserva GITHUB_TOKEN para el paso 5
+sudo -E ./install.sh --lista     # ver los 14 pasos
+sudo -E ./install.sh             # -E conserva GITHUB_TOKEN para el paso 5
 ```
 
-La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la compilación del paso 11 con 1 CPU; con 2 o más CPU tarda menos. El progreso detallado queda en `/var/log/glamour-instalacion.log`. Si un paso falla, el script dice cuál es; tras corregir la causa, se retoma con `sudo -E ./instalar.sh --desde N`. Todos los pasos se pueden repetir sin romper nada: no duplican usuarios ni cambian contraseñas.
+La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la compilación del paso 11 con 1 CPU; con 2 o más CPU tarda menos. El progreso detallado queda en `/var/log/glamour-instalacion.log`. Si un paso falla, el script dice cuál es; tras corregir la causa, se retoma con `sudo -E ./install.sh --desde N`. Todos los pasos se pueden repetir sin romper nada: no duplican usuarios ni cambian contraseñas.
 
 | Paso | Qué hace | Qué verificar |
 |---|---|---|
@@ -104,7 +104,7 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 | 11 | Genera el `kong.yml` de producción, sincroniza las claves JWKS, compila las 4 imágenes **una por una** y levanta todo | Los contenedores quedan *healthy* |
 | 12 | MongoDB: documento del admin base y de la identidad técnica del POS; reindexa Meili | — |
 | 13 | Timer de claves JWKS (cada 15 min) y respaldo diario a las 03:00 (hace uno de inmediato) | `systemctl list-timers \| grep glamour` |
-| 14 | Verificación: URLs, conteo de usuarios, puertos expuestos y memoria | Termina con "✓ GLAMOUR en producción." |
+| 14 | Verificación: URLs, conteo de usuarios, puertos expuestos y memoria | Termina con "✓ GLAMOUR in production." |
 
 ### Qué queda en la base de datos
 
@@ -116,7 +116,7 @@ La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la comp
 
 ## 4. Verificación manual (antes de entregar)
 
-- [ ] `sudo ./instalar.sh --solo 14` termina en verde.
+- [ ] `sudo ./install.sh --solo 14` termina en verde.
 - [ ] Desde un computador externo: `https://tienda.<dominio>`, `https://admin.<dominio>` y `https://pos.<dominio>` cargan con candado válido.
 - [ ] Desde fuera, `nmap -Pn <IP>` solo muestra 22, 80 y 443.
 - [ ] `docker stats --no-stream`: ningún contenedor cerca de su límite, y `free -m` con más de 1 GB disponible.
@@ -164,7 +164,7 @@ cat /root/glamour-credenciales.txt      # credenciales (solo root)
    git -C /opt/glamour/ops checkout -q <tag>
    ```
 2. Cambiar las `REF_*` de `datos.env` al mismo tag.
-3. `sudo -E ./instalar.sh --desde 5`. Actualiza el código, conserva secretos y datos, recompila y reinicia; la tienda queda sin servicio unos minutos mientras compila.
+3. `sudo -E ./install.sh --desde 5`. Actualiza el código, conserva secretos y datos, recompila y reinicia; la tienda queda sin servicio unos minutos mientras compila.
 4. Si el tag cambia `authentik/custom-templates` (la plantilla del login), `$C restart authentik-server` al terminar. Authentik guarda las plantillas en memoria y el paso 8 no lo reinicia si ya estaba corriendo; el login no está disponible el minuto que tarda en volver.
 
 **Apagar o encender:** `$C stop` / `$C start`. MongoDB nativo es un servicio aparte (`sudo systemctl stop|start mongod`); Oracle ARM64 usa `sudo docker stop|start glamour-mongodb`.
@@ -175,7 +175,7 @@ cat /root/glamour-credenciales.txt      # credenciales (solo root)
 - **Contenido:** `mongo-glamour.archive.gz`, `authentik.pgdump`, `uploads.tar.gz`, `secretos.tar.gz` y `SHA256SUMS`.
 - **Fuera del servidor (recomendado):** instala `rclone` con `sudo apt install rclone` (Ubuntu) o `sudo dnf install rclone` (Oracle Linux), configura el destino con `sudo rclone config` y añade `GLAMOUR_RCLONE_DESTINO=<remoto>:<bucket>/glamour` a la línea de `/etc/cron.d/glamour-respaldo`. Sirve cualquier almacenamiento compatible: S3 de AWS, Google Cloud Storage, Azure Blob, Backblaze B2, Object Storage de Oracle (10 GB gratis), Google Drive…
 
-**Restaurar** (en este servidor o uno nuevo ya instalado con `instalar.sh`):
+**Restaurar** (en este servidor o uno nuevo ya instalado con `install.sh`):
 
 ```bash
 R=/var/backups/glamour/<fecha>; cd /opt/glamour/ops/produccion; C="docker compose --env-file .env -f docker-compose.prod.yml"
@@ -215,7 +215,7 @@ Los secretos de `secretos.tar.gz` solo se usan en un servidor **nuevo**: van ant
 
 1. Crear registros **A** para `tienda`, `admin`, `pos`, `auth` y `api` (y el propio dominio) apuntando a la IP.
 2. En `datos.env`: `DOMINIO_BASE=midominio.com`.
-3. `sudo -E ./instalar.sh --desde 7`. Regenera las URLs, reconfigura Authentik, Kong y Caddy y **recompila** los frontends, porque las URLs públicas quedan fijas en la compilación.
+3. `sudo -E ./install.sh --desde 7`. Regenera las URLs, reconfigura Authentik, Kong y Caddy y **recompila** los frontends, porque las URLs públicas quedan fijas en la compilación.
 4. En cada PC de caja: `glamour-print-agent allow-origin https://pos.midominio.com` y volver a emparejar.
 
 Para activar pagos o correo cuando estén listos, agregar las llaves reales de Wompi o SMTP a `glamour-go/.env`, quitar `PAGOS_ONLINE: "false"` o `CORREO: "false"` y los `WOMPI_*`/`SMTP_HOST` vacíos de `x-backend-env` en `docker-compose.prod.yml`, y reiniciar las APIs. La validación de producción vuelve a exigir todo completo.
@@ -225,7 +225,7 @@ Para activar pagos o correo cuando estén listos, agregar las llaves reales de W
 - No expongas puertos distintos de 22/80/443, ni publiques puertos de Mongo, Redis, Meili, Kong, Postgres o Authentik "para probar".
 - No crees usuarios, productos ni datos de prueba en producción. Para probar la tienda, registra un cliente real y bórralo después desde el panel.
 - No imprimas ni pegues contraseñas o tokens en el chat, en commits ni en archivos fuera de los ya previstos.
-- No edites a mano `ops/produccion/.env`, `glamour-go/.env` ni `generado/`: los reescribe `instalar.sh`.
+- No edites a mano `ops/produccion/.env`, `glamour-go/.env` ni `generado/`: los reescribe `install.sh`.
 - Si cambias algo del despliegue (un límite de memoria, un paso), hazlo en el repo `glamour-ops` y anótalo en este documento.
 - Al terminar, entrega: las URLs, dónde están las credenciales, la salida del paso 14 y la lista de §4 marcada.
 
@@ -233,17 +233,17 @@ Para activar pagos o correo cuando estén listos, agregar las llaves reales de W
 
 **Ensayado antes del traspaso** (x86, Docker, Authentik 2025.10.4):
 - Arranque de Authentik con los límites de memoria de producción.
-- `configurar_authentik.py`, repetido varias veces sin duplicar nada. El ensayo encontró y corrigió tres incompatibilidades del bootstrap del POC con 2025.10: marcas por `brand_uuid`, flujos por `slug` y enlaces de políticas por `policybindingmodel_ptr_id`.
-- `cuentas_servicio.py`: la cuenta de consulta crea y ve usuarios pero recibe 403 al borrar, y no es superusuaria.
+- `configure_authentik.py`, repetido varias veces sin duplicar nada. El ensayo encontró y corrigió tres incompatibilidades del bootstrap del POC con 2025.10: marcas por `brand_uuid`, flujos por `slug` y enlaces de políticas por `policybindingmodel_ptr_id`.
+- `service_accounts.py`: la cuenta de consulta crea y ve usuarios pero recibe 403 al borrar, y no es superusuaria.
 - El token S2S y su `sub`.
-- `generar_kong.py` produce YAML válido, sin restos de desarrollo.
+- `generate_kong.py` produce YAML válido, sin restos de desarrollo.
 - `docker compose config` y `caddy validate` sin errores; `bash -n` y `shellcheck` limpios.
 - Pruebas de `glamour-go/internal/config`.
 - Paso 1 en Ubuntu 22.04 x86_64: detecta la IP pública y el proveedor, y arma el dominio `sslip.io`.
 - Paso 3 en Ubuntu 22.04 en tres escenarios: `iptables` con el `REJECT` de Oracle (inserta antes y persiste), `ufw` activo (usa `ufw` sin desinstalarlo) y repetición sin duplicar reglas.
 
 **No probado:**
-- La corrida completa de `instalar.sh` en un servidor real, en cualquier proveedor.
+- La corrida completa de `install.sh` en un servidor real, en cualquier proveedor.
 - MongoDB en contenedor ARM64 sobre Oracle Linux 9.8, incluido el arranque en UEK, el volumen y la restauración del respaldo.
 - La emisión real de certificados en sslip.io.
 - Los tiempos de compilación con 1 CPU (en ARM o x86).

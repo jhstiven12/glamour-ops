@@ -211,4 +211,4 @@ MongoDB nativo → Redis → Meilisearch → mock Mercado Pago → API + POS →
 
 ## Producción
 
-Instalación en cualquier servidor Ubuntu 22.04/24.04 (x86_64 o arm64, cualquier proveedor) con `produccion/instalar.sh`; la guía completa está en [`produccion/DESPLIEGUE_PRODUCCION.md`](produccion/DESPLIEGUE_PRODUCCION.md).
+Instalación en cualquier servidor Ubuntu 22.04/24.04 (x86_64 o arm64, cualquier proveedor) con `produccion/install.sh`; la guía completa está en [`produccion/DESPLIEGUE_PRODUCCION.md`](produccion/DESPLIEGUE_PRODUCCION.md).

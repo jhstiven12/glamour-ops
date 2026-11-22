@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""Configura Authentik para GLAMOUR en PRODUCCIÓN (derivado de auth-poc/bootstrap.py).
+"""Configures Authentik for GLAMOUR in PRODUCTION (derived from auth-poc/bootstrap.py).
 
-Crea o actualiza (idempotente):
+Creates or updates (idempotent):
   - Property mappings: glamour-roles, glamour-pos
   - Groups: admin, operator, cashier, client
   - OAuth2 providers + applications: glamour-api, glamour-admin-panel,
-    glamour-pos, pos-backend-svc, glamour-store — con las URLs públicas reales
-  - UN solo usuario humano: el admin base (ADMIN_USUARIO, grupo admin)
-  - Marca GLAMOUR, textos en español y registro de clientes de la tienda
+    glamour-pos, pos-backend-svc, glamour-store — with the real public URLs
+  - A SINGLE human user: the base admin (ADMIN_USUARIO, admin group)
+  - GLAMOUR brand, Spanish texts and customer sign-up for the store
 
-NO crea usuarios de prueba (operador1, cajero1, cliente-demo) ni toca MongoDB:
-eso lo hace ops/produccion/instalar.sh.
+It does NOT create test users (operador1, cajero1, cliente-demo) nor touch MongoDB:
+ops/produccion/install.sh does that.
 
-Variables (las exporta instalar.sh):
-  AUTHENTIK_URL      URL interna, p. ej. http://127.0.0.1:9000
-  AUTHENTIK_TOKEN    token de API (AUTHENTIK_BOOTSTRAP_TOKEN)
-  ADMIN_URL, POS_URL, STORE_URL, API_URL   URLs públicas https sin barra final
+Variables (exported by install.sh):
+  AUTHENTIK_URL      internal URL, e.g. http://127.0.0.1:9000
+  AUTHENTIK_TOKEN    API token (AUTHENTIK_BOOTSTRAP_TOKEN)
+  ADMIN_URL, POS_URL, STORE_URL, API_URL   public https URLs without a trailing slash
   ADMIN_USUARIO, ADMIN_EMAIL, ADMIN_NOMBRE, ADMIN_PASSWORD
-  CREAR_ADMIN_BASE   "0" = no crear ni tocar el admin base (instalar.sh lo
-                     manda cuando ya hay otros administradores)
-  SALIDA             archivo donde escribir los secretos de los providers (600)
+  CREAR_ADMIN_BASE   "0" = do not create nor touch the base admin (install.sh
+                     sends it when there are other administrators already)
+  SALIDA             file where the providers' secrets are written (600)
 
-Los client_secret se regeneran en cada ejecución: instalar.sh siempre vuelve a
-escribir glamour-go/.env con lo que este script deja en SALIDA.
+The client_secret values are regenerated on every run: install.sh always
+rewrites glamour-go/.env with what this script leaves in SALIDA.
 """
 
 from __future__ import annotations
@@ -37,22 +37,22 @@ from secrets import token_urlsafe
 
 URL = os.environ.get("AUTHENTIK_URL", "http://127.0.0.1:9000").rstrip("/")
 TOKEN = os.environ.get("AUTHENTIK_TOKEN")
-ADMIN_URL = (os.environ.get("ADMIN_URL") or sys.exit("Falta la variable ADMIN_URL")).rstrip("/")
-POS_URL = (os.environ.get("POS_URL") or sys.exit("Falta la variable POS_URL")).rstrip("/")
-API_URL = (os.environ.get("API_URL") or sys.exit("Falta la variable API_URL")).rstrip("/")
-ADMIN_USUARIO = (os.environ.get("ADMIN_USUARIO") or sys.exit("Falta la variable ADMIN_USUARIO")).strip().lower()
-ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL") or sys.exit("Falta la variable ADMIN_EMAIL")).strip().lower()
-ADMIN_NOMBRE = os.environ.get("ADMIN_NOMBRE", "Administrador GLAMOUR").strip()
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or sys.exit("Falta la variable ADMIN_PASSWORD")
-SALIDA = os.environ.get("SALIDA") or sys.exit("Falta la variable SALIDA")
+ADMIN_URL = (os.environ.get("ADMIN_URL") or sys.exit("Missing variable ADMIN_URL")).rstrip("/")
+POS_URL = (os.environ.get("POS_URL") or sys.exit("Missing variable POS_URL")).rstrip("/")
+API_URL = (os.environ.get("API_URL") or sys.exit("Missing variable API_URL")).rstrip("/")
+ADMIN_USERNAME = (os.environ.get("ADMIN_USUARIO") or sys.exit("Missing variable ADMIN_USUARIO")).strip().lower()
+ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL") or sys.exit("Missing variable ADMIN_EMAIL")).strip().lower()
+ADMIN_NAME = os.environ.get("ADMIN_NOMBRE", "Administrador GLAMOUR").strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or sys.exit("Missing variable ADMIN_PASSWORD")
+OUTPUT_FILE = os.environ.get("SALIDA") or sys.exit("Missing variable SALIDA")
 if not TOKEN:
     sys.exit(
-        "AUTHENTIK_TOKEN no está seteado.\n"
-        "Generar en la UI: Directory → Tokens & App passwords → Create\n"
+        "AUTHENTIK_TOKEN is not set.\n"
+        "Generate it in the UI: Directory → Tokens & App passwords → Create\n"
         "  identifier: poc-bootstrap\n"
         "  user: akadmin\n"
         "  intent: API Access\n"
-        "Luego: export AUTHENTIK_TOKEN=<key>"
+        "Then: export AUTHENTIK_TOKEN=<key>"
     )
 
 # ── HTTP helpers ──────────────────────────────────────────────────────────────
@@ -115,13 +115,13 @@ def pick(slug_or_name_field: str, value: str, path: str, label: str):
     item = list_first(path, **{slug_or_name_field: value})
     if not item:
         sys.exit(
-            f"[FAIL] No se encontró {label} con {slug_or_name_field}={value}.\n"
-            "Asegúrate de que Authentik haya terminado de arrancar y que el\n"
-            "wizard inicial esté completo."
+            f"[FAIL] {label} with {slug_or_name_field}={value} not found.\n"
+            "Make sure Authentik has finished starting up and that the\n"
+            "initial wizard is complete."
         )
     return item
 
-print(f"→ Conectando a {URL}")
+print(f"→ Connecting to {URL}")
 
 auth_flow = pick(
     "slug", "default-provider-authorization-implicit-consent",
@@ -212,15 +212,15 @@ def find_scope(scope_name):
 openid_pk  = find_scope("openid")
 email_pk   = find_scope("email")
 profile_pk = find_scope("profile")
-# offline_access: sin él Authentik no emite refresh token y la única forma de
-# renovar es volver a pedir credenciales. Los clientes interactivos (tienda,
-# admin, caja) lo llevan; los de máquina (client_credentials) no lo necesitan.
+# offline_access: without it Authentik does not issue a refresh token and the only way
+# to renew is asking for credentials again. The interactive clients (store,
+# admin, register) carry it; the machine ones (client_credentials) do not need it.
 offline_pk = find_scope("offline_access")
 
 base_scope_pks = [pk for pk in (openid_pk, email_pk, profile_pk) if pk]
 api_scope_pks  = base_scope_pks + [roles_mapping["pk"]]
 pos_scope_pks  = base_scope_pks + [roles_mapping["pk"], pos_mapping["pk"]]
-interactivo_pks = [offline_pk] if offline_pk else []
+interactive_pks = [offline_pk] if offline_pk else []
 
 # ── Groups ────────────────────────────────────────────────────────────────────
 
@@ -235,33 +235,33 @@ for name in ("admin", "operator", "cashier", "client"):
 
 print("→ OAuth2 providers")
 
-# Vida de los tokens: el access token es corto (Kong rechaza cualquiera que
-# viva más de 1 h, ver ops/gateway/kong.yml maximum_expiration) y se renueva
-# con el refresh token, que Authentik rota en cada uso (threshold 0).
-# ── Cerrar sesión: de vuelta a la app ────────────────────────────────────────
-# Authentik 2025.10 ignora post_logout_redirect_uri: su end-session solo corre
-# el invalidation flow del provider y deja al usuario en su propia pantalla
-# («Has cerrado sesión de…»). Cada app tiene el suyo: cierra también la sesión
-# de Authentik (si no, «Iniciar sesión» volvía a entrar sin pedir la
-# contraseña) y regresa a la app.
-def flujo_cierre(slug, nombre, destino):
-    salir, _ = upsert("/stages/user_logout/", "name", "glamour-cerrar-sesion",
-                      {"name": "glamour-cerrar-sesion"})
-    cuerpo_volver = {"name": f"{slug}-volver", "mode": "static",
-                     "target_static": destino, "keep_context": False}
-    volver, creado = upsert("/stages/redirect/", "name", cuerpo_volver["name"], cuerpo_volver)
-    if not creado:
-        update("/stages/redirect/", volver["pk"], cuerpo_volver)
-    cuerpo_flujo = {"name": nombre, "slug": slug, "title": nombre,
-                    "designation": "invalidation", "authentication": "none"}
-    flujo, creado = upsert("/flows/instances/", "slug", slug, cuerpo_flujo)
-    if not creado:
-        update("/flows/instances/", slug, cuerpo_flujo)
-    for orden, etapa in ((10, salir), (20, volver)):
-        if not list_first("/flows/bindings/", target=flujo["pk"], stage=etapa["pk"]):
-            req("POST", "/flows/bindings/", {"target": flujo["pk"], "stage": etapa["pk"], "order": orden})
-    print(f"  flow {slug:35} → {destino}")
-    return flujo["pk"]
+# Token lifetime: the access token is short (Kong rejects any that
+# lives longer than 1 h, see ops/gateway/kong.yml maximum_expiration) and it is
+# renewed with the refresh token, which Authentik rotates on every use (threshold 0).
+# ── Log out: back to the app ──────────────────────────────────────────────────
+# Authentik 2025.10 ignores post_logout_redirect_uri: its end-session only runs
+# the provider's invalidation flow and leaves the user on its own screen
+# (the "you have logged out of…" page). Each app has its own: it also closes the Authentik
+# session (otherwise the "log in" button logged back in without asking for the
+# password) and returns to the app.
+def logout_flow(slug, name, target):
+    logout_stage, _ = upsert("/stages/user_logout/", "name", "glamour-cerrar-sesion",
+                             {"name": "glamour-cerrar-sesion"})
+    back_body = {"name": f"{slug}-volver", "mode": "static",
+                 "target_static": target, "keep_context": False}
+    back_stage, created = upsert("/stages/redirect/", "name", back_body["name"], back_body)
+    if not created:
+        update("/stages/redirect/", back_stage["pk"], back_body)
+    flow_body = {"name": name, "slug": slug, "title": name,
+                 "designation": "invalidation", "authentication": "none"}
+    flow, created = upsert("/flows/instances/", "slug", slug, flow_body)
+    if not created:
+        update("/flows/instances/", slug, flow_body)
+    for order, stage in ((10, logout_stage), (20, back_stage)):
+        if not list_first("/flows/bindings/", target=flow["pk"], stage=stage["pk"]):
+            req("POST", "/flows/bindings/", {"target": flow["pk"], "stage": stage["pk"], "order": order})
+    print(f"  flow {slug:35} → {target}")
+    return flow["pk"]
 
 
 def make_provider(name, client_type, redirect_uris, scope_pks, *,
@@ -282,8 +282,8 @@ def make_provider(name, client_type, redirect_uris, scope_pks, *,
         "refresh_token_validity": refresh_validity,
         "refresh_token_threshold": "seconds=0",
         "include_claims_in_id_token": True,
-        # user_username → mismo `sub` en todos los providers (necesario para que
-        # un usuario admin/cajero tenga un único externalId en Mongo).
+        # user_username → same `sub` in every provider (needed so that
+        # an admin/cashier user has a single externalId in Mongo).
         "sub_mode": "user_username",
         "issuer_mode": "global",
         "property_mappings": scope_pks,
@@ -301,7 +301,7 @@ def make_provider(name, client_type, redirect_uris, scope_pks, *,
     return req("POST", "/providers/oauth2/", body), True
 
 
-STORE_URL_PROVIDER = (os.environ.get("STORE_URL") or sys.exit("Falta la variable STORE_URL")).rstrip("/")
+STORE_URL_PROVIDER = (os.environ.get("STORE_URL") or sys.exit("Missing variable STORE_URL")).rstrip("/")
 
 # Confidential providers get fixed secrets so the .env file is reproducible.
 api_secret     = token_urlsafe(48)
@@ -322,14 +322,14 @@ prov_admin, c = make_provider(
         f"{ADMIN_URL}/auth/callback",
         f"{ADMIN_URL}/silent-renew",
     ],
-    api_scope_pks + interactivo_pks,
+    api_scope_pks + interactive_pks,
     access_validity="minutes=10",
-    # Con «guardar el inicio de sesión» el panel queda iniciado como una app:
-    # el refresh se rota en cada uso, así que la sesión sigue mientras se use
-    # al menos una vez cada 30 días. Sin guardarla vive en sessionStorage y se
-    # va al cerrar el navegador; cerrar sesión revoca el refresh.
+    # With "save the login" the panel stays logged in like an app:
+    # the refresh is rotated on every use, so the session lasts as long as it is
+    # used at least once every 30 days. Without saving it, it lives in sessionStorage
+    # and goes away when the browser closes; logging out revokes the refresh.
     refresh_validity="days=30",
-    invalidation_flow=flujo_cierre("glamour-cierre-admin", "Cerrar sesión del panel",
+    invalidation_flow=logout_flow("glamour-cierre-admin", "Cerrar sesión del panel",
                                    f"{ADMIN_URL}/admin/login"),
 )
 print(f"  glamour-admin-panel = {prov_admin['pk']} ({'created' if c else 'updated'})")
@@ -338,11 +338,11 @@ prov_pos, c = make_provider(
     "glamour-pos", "confidential",
     [],
     pos_scope_pks,
-    # Antes 12 h de access token en localStorage. Ahora 15 min. El turno de
-    # 12 h lo sostiene el backend POS con un refresh propio en cookie HttpOnly
-    # (POST /pos/auth/refresh): Authentik NO emite refresh token en el
-    # password grant (lo atiende como client_credentials, token.py:595), así
-    # que offline_access aquí no serviría de nada.
+    # Previously 12 h of access token in localStorage. Now 15 min. The 12 h
+    # session is kept alive by the POS backend with its own refresh in an HttpOnly
+    # cookie (POST /pos/auth/refresh): Authentik does NOT issue a refresh token in the
+    # password grant (it handles it like client_credentials, token.py:595), so
+    # offline_access would be of no use here.
     access_validity="minutes=15",
     refresh_validity="hours=12",
     client_secret=pos_secret,
@@ -366,10 +366,10 @@ prov_store, c = make_provider(
         f"{STORE_URL_PROVIDER}/auth/callback",
         f"{STORE_URL_PROVIDER}/silent-renew",
     ],
-    api_scope_pks + interactivo_pks,
+    api_scope_pks + interactive_pks,
     access_validity="minutes=10",
     refresh_validity="days=7",
-    invalidation_flow=flujo_cierre("glamour-cierre-tienda", "Cerrar sesión de la tienda",
+    invalidation_flow=logout_flow("glamour-cierre-tienda", "Cerrar sesión de la tienda",
                                    f"{STORE_URL_PROVIDER}/"),
 )
 print(f"  glamour-store       = {prov_store['pk']} ({'created' if c else 'updated'})")
@@ -429,34 +429,34 @@ def make_user(username, name, email, group_pks_for_user, attributes, password):
     else:
         u = req("POST", "/core/users/", body)
         created = True
-    # La contraseña sale del archivo de credenciales de instalar.sh: repetir la
-    # instalación no la cambia.
+    # The password comes from install.sh's credentials file: repeating the
+    # installation does not change it.
     req("POST", f"/core/users/{u['pk']}/set_password/", {"password": password})
     return u, created
 
-# El login de Authentik es por correo (identification stage más abajo); el
-# username es el `sub` (sub_mode=user_username) y por tanto el externalId del
-# admin en MongoDB.
-# El admin base es solo para el primer acceso: cuando ya hay administradores
-# reales y la persona dueña lo borró, repetir la instalación no lo revive.
+# The Authentik login is by e-mail (identification stage further below); the
+# username is the `sub` (sub_mode=user_username) and therefore the admin's
+# externalId in MongoDB.
+# The base admin is only for the first access: when there are real
+# administrators already and the owner deleted it, repeating the installation does not revive it.
 if os.environ.get("CREAR_ADMIN_BASE", "1") == "0":
     u_admin = {"pk": ""}
-    print(f"  {ADMIN_USUARIO} omitido: ya hay otros administradores")
+    print(f"  {ADMIN_USERNAME} skipped: there are other administrators already")
 else:
     u_admin, c = make_user(
-        ADMIN_USUARIO, ADMIN_NOMBRE, ADMIN_EMAIL,
+        ADMIN_USERNAME, ADMIN_NAME, ADMIN_EMAIL,
         [group_pks["admin"]],
         {},
         ADMIN_PASSWORD,
     )
-    print(f"  {ADMIN_USUARIO} (uid={u_admin['pk']}) ({'created' if c else 'updated'})")
+    print(f"  {ADMIN_USERNAME} (uid={u_admin['pk']}) ({'created' if c else 'updated'})")
 
-# ── Brand customization (GLAMOUR look & feel para flow pages) ────────────────
-# Authentik renderiza login y enrollment con PatternFly. branding_custom_css
-# se inyecta en TODAS las páginas de flow, así re-tematizamos a la marca.
-# Los assets (logo/favicon/bg) viven en ./media/public/ y Authentik los sirve
-# en /media/public/<file>. brand-css.css se mantiene como source-of-truth para
-# poder editarlo cómodo en disco y re-aplicar con un bootstrap re-run.
+# ── Brand customization (GLAMOUR look & feel for flow pages) ─────────────────
+# Authentik renders login and enrollment with PatternFly. branding_custom_css
+# is injected into ALL flow pages, that is how we re-theme them to the brand.
+# The assets (logo/favicon/bg) live in ./media/public/ and Authentik serves them
+# at /media/public/<file>. brand-css.css is kept as the source of truth so it
+# can be edited comfortably on disk and re-applied with a bootstrap re-run.
 print("→ Branding (GLAMOUR theme)")
 brand_css_path = os.path.join(os.path.dirname(__file__), "brand-css.css")
 brand_css = ""
@@ -464,24 +464,24 @@ if os.path.exists(brand_css_path):
     with open(brand_css_path, "r", encoding="utf-8") as f:
         brand_css = f.read()
 else:
-    print(f"  WARN: brand-css.css no encontrado en {brand_css_path} — skip CSS")
+    print(f"  WARN: brand-css.css not found at {brand_css_path} — skip CSS")
 
-# Storefront URL para el botón "Volver a la tienda" del flow (custom-templates/if/flow.html).
-# Parametrizado por env: STORE_URL (default = redirect del provider glamour-store).
+# Storefront URL for the flow's "back to the store" button (custom-templates/if/flow.html).
+# Parameterized by env: STORE_URL (default = redirect of the glamour-store provider).
 STORE_URL = os.environ.get("STORE_URL", "http://localhost:3000").rstrip("/")
 STORE_LABEL = os.environ.get("STORE_LABEL", "Volver a la tienda")
 
 brands = req("GET", "/core/brands/", params={"page_size": 999})
 for b in (brands or {}).get("results", []):
-    # Merge sobre attributes existentes; settings.locale=es fuerza la UI de
-    # Authentik en español (botones, "Regístrate", página de contraseña, etc.).
+    # Merge over the existing attributes; settings.locale=es forces the Authentik
+    # UI into Spanish (buttons, "sign up", password page, etc.).
     attributes = dict(b.get("attributes") or {})
     settings = dict(attributes.get("settings") or {})
     settings["locale"] = "es"
     attributes["settings"] = settings
     attributes["store_url"] = STORE_URL
     attributes["store_label"] = STORE_LABEL
-    # Authentik 2025.x identifica las marcas por brand_uuid (no hay "pk").
+    # Authentik 2025.x identifies brands by brand_uuid (there is no "pk").
     update("/core/brands/", b.get("brand_uuid") or b["pk"], {
         "branding_title": "GLAMOUR",
         "branding_logo": "/media/public/glamour-logo.png",
@@ -501,36 +501,36 @@ flow_titles = {
 for slug, title in flow_titles.items():
     f = list_first("/flows/instances/", slug=slug)
     if f:
-        # Los flujos se direccionan por slug en la API.
+        # Flows are addressed by slug in the API.
         update("/flows/instances/", f["slug"], {"title": title})
         print(f"  flow {slug:35} → \"{title}\"")
 
-# Identification stage: email-only login (cleaner UX que "Email or username").
-# Correo y contraseña en la misma pantalla y «Recuérdame en este dispositivo»:
-# en dos pasos, los gestores de contraseñas (Google, Apple, el del navegador)
-# no los guardaban juntos ni el correo quedaba recordado. La política del
-# flujo "default-authentication-flow-password-stage" salta la etapa de
-# contraseña aparte, así que no se pide dos veces.
+# Identification stage: email-only login (cleaner UX than "Email or username").
+# E-mail and password on the same screen and "remember me on this device":
+# with two steps, password managers (Google, Apple, the browser's own) did not
+# save them together nor was the e-mail remembered. The policy of the
+# "default-authentication-flow-password-stage" flow skips the separate
+# password stage, so it is not asked twice.
 ident = list_first("/stages/identification/", name="default-authentication-identification")
-clave_stage = list_first("/stages/password/", name="default-authentication-password")
+password_stage = list_first("/stages/password/", name="default-authentication-password")
 if ident:
     update("/stages/identification/", ident["pk"], {
         "user_fields": ["email"],
-        "password_stage": clave_stage["pk"] if clave_stage else None,
+        "password_stage": password_stage["pk"] if password_stage else None,
         "enable_remember_me": True,
     })
-    print("  identification stage → user_fields=['email'] · contraseña en la misma pantalla · recuérdame")
+    print("  identification stage → user_fields=['email'] · password on the same screen · remember me")
 
-# Modo compatibilidad: sin shadow DOM (ShadyDOM), así los gestores de
-# contraseñas del celular ven los campos de entrar, registrarse, recuperar y
-# cambiar la contraseña.
-for designacion in ("authentication", "enrollment", "recovery", "stage_configuration"):
-    for f in (req("GET", "/flows/instances/", params={"designation": designacion, "page_size": 999}) or {}).get("results", []):
+# Compatibility mode: no shadow DOM (ShadyDOM), so the phone's password
+# managers see the fields to log in, sign up, recover and change
+# the password.
+for designation in ("authentication", "enrollment", "recovery", "stage_configuration"):
+    for f in (req("GET", "/flows/instances/", params={"designation": designation, "page_size": 999}) or {}).get("results", []):
         if not f.get("compatibility_mode"):
             update("/flows/instances/", f["slug"], {"compatibility_mode": True})
-            print(f"  flow {f['slug']:35} → compatibilidad con gestores de contraseñas")
+            print(f"  flow {f['slug']:35} → compatibility with password managers")
 
-# Prompts: traducir label + placeholder al español.
+# Prompts: translate label + placeholder into Spanish.
 prompt_translations = {
     "username":        ("Nombre de usuario",    "Elige tu usuario"),
     "email":           ("Correo electrónico",   "tu@email.com"),
@@ -574,30 +574,30 @@ if not bp:
 else:
     print(f"  blueprint exists  (pk={bp['pk']})")
 
-def flujo_registro():
+def find_enrollment_flow():
     f = list_first("/flows/instances/", slug="default-enrollment-flow")
     return f if f and f.get("slug") == "default-enrollment-flow" else None
 
-# Solo se aplica si el flujo no existe: aplicarlo de nuevo recrea sus enlaces
-# en el orden original y duplica la etapa que se reordena más abajo.
-if not flujo_registro():
+# Only applied if the flow does not exist: applying it again recreates its bindings
+# in the original order and duplicates the stage that is reordered further below.
+if not find_enrollment_flow():
     req("POST", f"/managed/blueprints/{bp['pk']}/apply/")
 
-# Look up the enrollment flow. El worker aplica el blueprint en segundo plano:
-# se espera hasta 2 min a que el flujo exista antes de enlazarlo.
+# Look up the enrollment flow. The worker applies the blueprint in the background:
+# wait up to 2 min for the flow to exist before binding it.
 import time
 enroll_flow = None
 for _ in range(24):
-    enroll_flow = flujo_registro()
+    enroll_flow = find_enrollment_flow()
     if enroll_flow:
         break
     time.sleep(5)
 if enroll_flow and bp.get("enabled"):
-    # Desactivado, Authentik deja de reconciliarlo (lo hace periódicamente) y
-    # conserva lo creado: las personalizaciones de abajo no se deshacen.
-    # El validador exige mandar la ruta aunque no cambie.
+    # Once disabled, Authentik stops reconciling it (it does so periodically) and
+    # keeps what was created: the customizations below are not undone.
+    # The validator requires sending the path even if it does not change.
     update("/managed/blueprints/", bp["pk"], {"enabled": False, "name": bp["name"], "path": bp["path"]})
-    print("  blueprint desactivado tras crear el flujo (no se reconcilia)")
+    print("  blueprint disabled after creating the flow (not reconciled)")
 if enroll_flow:
     print(f"  enrollment_flow   = {enroll_flow['pk']} (slug={enroll_flow['slug']})")
     # Bind it to the identification stage so the "Sign up" link appears.
@@ -613,25 +613,25 @@ if enroll_flow:
     else:
         print("  WARN: no identification stage found — bind manually in UI")
 else:
-    sys.exit("[FAIL] el flujo de registro no apareció tras aplicar el blueprint: revisa los logs del worker de Authentik y repite")
+    sys.exit("[FAIL] the enrollment flow did not appear after applying the blueprint: check the Authentik worker logs and retry")
 
-# ── Registro sin "usuario": username = email (consistente con login email-only) ─
-# El enrollment de ejemplo pide un username que el cliente no necesita (el login
-# es por email). Quitamos ese campo, copiamos email→username con una expression
-# policy en el user-write, y pedimos nombre+correo ANTES que la contraseña.
+# ── Sign-up without "username": username = email (consistent with email-only login) ─
+# The sample enrollment asks for a username the customer does not need (the login
+# is by email). We remove that field, copy email→username with an expression
+# policy on the user-write, and ask for name+e-mail BEFORE the password.
 if enroll_flow:
-    print("→ Enrollment: quitar username (username=email)")
+    print("→ Enrollment: remove username (username=email)")
 
-    # 1) Quitar el prompt 'username' del primer stage
+    # 1) Remove the 'username' prompt from the first stage
     ps_first = list_first("/stages/prompt/stages/", name="default-enrollment-prompt-first")
     if ps_first:
-        uprompts = req("GET", "/stages/prompt/prompts/",
-                       params={"field_key": "username", "page_size": 999})
-        uname_pks = {p["pk"] for p in (uprompts or {}).get("results", [])}
+        username_prompts = req("GET", "/stages/prompt/prompts/",
+                               params={"field_key": "username", "page_size": 999})
+        uname_pks = {p["pk"] for p in (username_prompts or {}).get("results", [])}
         new_fields = [f for f in ps_first["fields"] if f not in uname_pks]
         if new_fields != ps_first["fields"]:
             update("/stages/prompt/stages/", ps_first["pk"], {"fields": new_fields})
-            print("  prompt-first → campo username removido")
+            print("  prompt-first → username field removed")
 
     # 2) Expression policy: username = email
     EXPR_USERNAME = (
@@ -649,19 +649,19 @@ if enroll_flow:
         update("/policies/expression/", pol["pk"], {"expression": EXPR_USERNAME})
     print(f"  expression policy username=email (pk={pol['pk']})")
 
-    # 3) user-write: re_evaluate + bind policy · reordenar nombre+correo primero
+    # 3) user-write: re_evaluate + bind policy · reorder name+e-mail first
     e_bindings = req("GET", "/flows/bindings/",
                      params={"target": enroll_flow["pk"], "page_size": 999})
-    # Limpieza: un blueprint re-aplicado pudo duplicar prompt-second. Se
-    # conserva el enlace ya movido al orden 5 (o el primero) y se borra el resto.
-    segundos = [b for b in (e_bindings or {}).get("results", [])
-                if (b.get("stage_obj") or {}).get("name") == "default-enrollment-prompt-second"]
-    if len(segundos) > 1:
-        conservar = next((b for b in segundos if b.get("order") == 5), segundos[0])
-        for b in segundos:
-            if b["pk"] != conservar["pk"]:
+    # Cleanup: a re-applied blueprint may have duplicated prompt-second. The
+    # binding already moved to order 5 (or the first one) is kept and the rest are deleted.
+    second_bindings = [b for b in (e_bindings or {}).get("results", [])
+                       if (b.get("stage_obj") or {}).get("name") == "default-enrollment-prompt-second"]
+    if len(second_bindings) > 1:
+        keep = next((b for b in second_bindings if b.get("order") == 5), second_bindings[0])
+        for b in second_bindings:
+            if b["pk"] != keep["pk"]:
                 req("DELETE", f"/flows/bindings/{b['pk']}/")
-                print(f"  enlace duplicado de prompt-second eliminado (order={b.get('order')})")
+                print(f"  duplicate prompt-second binding deleted (order={b.get('order')})")
         e_bindings = req("GET", "/flows/bindings/",
                          params={"target": enroll_flow["pk"], "page_size": 999})
     for b in (e_bindings or {}).get("results", []):
@@ -669,27 +669,27 @@ if enroll_flow:
         if sname == "default-enrollment-user-write":
             if not b.get("re_evaluate_policies"):
                 update("/flows/bindings/", b["pk"], {"re_evaluate_policies": True})
-            # Las políticas se atan al modelo base del enlace, no a su pk.
-            destino = b.get("policybindingmodel_ptr_id") or b["pk"]
+            # Policies are bound to the binding's base model, not to its pk.
+            target = b.get("policybindingmodel_ptr_id") or b["pk"]
             pbs = req("GET", "/policies/bindings/",
-                      params={"target": destino, "page_size": 999})
+                      params={"target": target, "page_size": 999})
             if not any(pb.get("policy") == pol["pk"] for pb in (pbs or {}).get("results", [])):
                 req("POST", "/policies/bindings/",
-                    {"policy": pol["pk"], "target": destino, "order": 0, "enabled": True})
+                    {"policy": pol["pk"], "target": target, "order": 0, "enabled": True})
             print("  user-write → re_evaluate + policy username=email")
         elif sname == "default-enrollment-prompt-second" and b.get("order") != 5:
             update("/flows/bindings/", b["pk"], {"order": 5})
-            print("  prompt-second (nombre+correo) → order 5 (antes que contraseña)")
+            print("  prompt-second (name+e-mail) → order 5 (before password)")
 
-# ── Secretos para instalar.sh ───────────────────────────────────────────────
+# ── Secrets for install.sh ──────────────────────────────────────────────────
 
-fd = os.open(SALIDA, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+fd = os.open(OUTPUT_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
-    f.write(f"""# Generado por configurar_authentik.py — NO commitear.
+    f.write(f"""# Generated by configure_authentik.py — DO NOT commit.
 OIDC_CLIENT_SECRET={api_secret}
 POS_CLIENT_SECRET={pos_secret}
 S2S_CLIENT_SECRET={svc_secret}
 ADMIN_UID={u_admin['pk']}
 """)
-os.chmod(SALIDA, 0o600)
-print(f"\n✓ Authentik configurado. Secretos de providers en {SALIDA}")
+os.chmod(OUTPUT_FILE, 0o600)
+print(f"\n✓ Authentik configured. Provider secrets in {OUTPUT_FILE}")

@@ -1,7 +1,7 @@
 # ═══════════════════════════════════════════════════════════════════════════
 #  GLAMOUR — PRODUCCIÓN (Ubuntu 22.04/24.04 o Oracle Linux 9.8+; desde 1 CPU y 6 GB)
 #
-#  Lo levanta ops/produccion/instalar.sh. A mano, siempre desde esta carpeta:
+#  Lo levanta ops/produccion/install.sh. A mano, siempre desde esta carpeta:
 #    docker compose --env-file .env -f docker-compose.prod.yml up -d
 #
 #  Diferencias con ops/docker-compose.yml (desarrollo):
@@ -61,7 +61,7 @@ x-backend-env: &backend-env
   WOMPI_CHECKOUT_URL: ""
   MERCADOPAGO_ACCESS_TOKEN: ""
   SMTP_HOST: ""
-  # Hilos según las CPU del servidor (instalar.sh pone GLAMOUR_CPUS, máx. 2) y
+  # Hilos según las CPU del servidor (install.sh pone GLAMOUR_CPUS, máx. 2) y
   # techo de heap por debajo del límite del contenedor, para que el GC trabaje
   # antes de que llegue el OOM killer.
   GOMAXPROCS: "${GLAMOUR_CPUS:-1}"
@@ -218,7 +218,7 @@ services:
     container_name: glamour-kong
     mem_limit: 300m
     user: root
-    # generado/gateway/kong.yml lo produce generar_kong.py desde
+    # generado/gateway/kong.yml lo produce generate_kong.py desde
     # ops/gateway/kong.yml; render.sh le pone el secreto al arrancar.
     entrypoint: ["/bin/sh", "-c", "/kong/render.sh && exec /docker-entrypoint.sh kong docker-start"]
     environment:

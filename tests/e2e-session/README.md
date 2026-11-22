@@ -72,7 +72,7 @@ El cierre de sesión depende de los flujos `glamour-cierre-admin` y
 `glamour-cierre-tienda` de Authentik. Authentik 2025.10 ignora
 `post_logout_redirect_uri`, así que esos flujos cierran su sesión y redirigen.
 Los crean `auth-poc/bootstrap.py` (desarrollo) y
-`ops/produccion/authentik/configurar_authentik.py` (paso 9 de `instalar.sh`).
+`ops/produccion/authentik/configure_authentik.py` (paso 9 de `install.sh`).
 
 ## Nada horneado apunta a localhost (`../no-localhost.sh`)
 

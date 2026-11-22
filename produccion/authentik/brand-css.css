@@ -1,11 +1,11 @@
 /* ─────────────────────────────────────────────────────────────────────────
- * GLAMOUR · Authentik flow theme — "Dark premium refinado"
- * Inyectado vía Brand.branding_custom_css. Re-tematiza las pantallas de
- * login y enrollment (PatternFly) para que se vean nativas de la marca,
- * con un acabado sobrio y premium (sin neón).
+ * GLAMOUR · Authentik flow theme — "Refined dark premium"
+ * Injected via Brand.branding_custom_css. Re-themes the login and
+ * enrollment screens (PatternFly) so they look native to the brand,
+ * with a sober, premium finish (no neon).
  * ───────────────────────────────────────────────────────────────────── */
 
-/* Fuentes — match con la storefront (Poppins + Inter) */
+/* Fonts — match the storefront (Poppins + Inter) */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@600;700;800&display=swap');
 
 :root {
@@ -20,7 +20,7 @@
   --glamour-error: #dc2626;
   --glamour-success: #16a34a;
 
-  /* Escena oscura de fondo */
+  /* Dark background scene */
   --bg-0: #0b0b0f;
   --bg-1: #14101a;
   --bg-2: #0b0b0f;
@@ -34,7 +34,7 @@
   --pf-global--BorderRadius--sm: 10px;
 }
 
-/* ── Fondo: escena oscura sobria con ambient glow MUY sutil + vignette ──── */
+/* ── Background: sober dark scene with a VERY subtle ambient glow + vignette ── */
 html, body, .pf-c-background-image, .ak-static-page {
   font-family: 'Inter', system-ui, sans-serif;
   background:
@@ -49,7 +49,7 @@ html, body, .pf-c-background-image, .ak-static-page {
 .pf-c-background-image::after {
   display: none !important;
 }
-/* Aurora suave con deriva muy lenta — profundidad sin distraer */
+/* Soft aurora with a very slow drift — depth without distraction */
 ak-flow-executor::before {
   content: '';
   position: fixed;
@@ -69,7 +69,7 @@ ak-flow-executor::before {
   0%   { transform: translate(-40px, 0) scale(1); opacity: 0.9; }
   100% { transform: translate(50px, 40px) scale(1.12); opacity: 1; }
 }
-/* Grano fino para acabado premium (SVG fractal noise, muy tenue) */
+/* Fine grain for a premium finish (SVG fractal noise, very faint) */
 ak-flow-executor::after {
   content: '';
   position: fixed;
@@ -84,7 +84,7 @@ ak-flow-executor::after {
   ak-flow-executor::before { animation: none !important; }
 }
 
-/* ── Logo: refinado, sin neón. Sombra discreta para asentarlo. ─────────── */
+/* ── Logo: refined, no neon. Discreet shadow to ground it. ─────────────── */
 .pf-c-brand,
 .pf-c-login__main-header img,
 img.pf-c-brand {
@@ -99,15 +99,15 @@ img.pf-c-brand {
   to   { opacity: 1; transform: translateY(0); }
 }
 
-/* ── Layout principal del card de login ────────────────────────────────── */
+/* ── Main layout of the login card ─────────────────────────────────────── */
 .pf-c-login,
 .pf-c-login__container {
   background: transparent !important;
   position: relative;
   z-index: 1;
 }
-/* Evita que la tarjeta se estire a la altura del viewport: que envuelva su
- * contenido y quede centrada verticalmente (Authentik le aplica flex:1 1 auto). */
+/* Keeps the card from stretching to the viewport height: it wraps its
+ * content and stays vertically centered (Authentik applies flex:1 1 auto to it). */
 .pf-c-login { align-items: center !important; }
 .ak-login-container {
   flex: 0 0 auto !important;
@@ -137,7 +137,7 @@ img.pf-c-brand {
   overflow: hidden;
   animation: glamour-card-in 560ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-/* Acento de gradiente superior — hairline de marca */
+/* Top gradient accent — brand hairline */
 .pf-c-login__main::before {
   content: '';
   position: absolute;
@@ -157,7 +157,7 @@ img.pf-c-brand {
   border-bottom: none !important;
   text-align: center;
 }
-/* Halo suave detrás del logo — integra el glow horneado del PNG */
+/* Soft halo behind the logo — blends in the PNG's baked-in glow */
 .pf-c-login__main-header::before {
   content: '';
   position: absolute;
@@ -180,7 +180,7 @@ img.pf-c-brand {
   background: transparent !important;
 }
 
-/* ── Títulos del flow ──────────────────────────────────────────────────── */
+/* ── Flow titles ───────────────────────────────────────────────────────── */
 .pf-c-login__main-header-desc,
 .pf-c-title,
 h1.pf-c-title,
@@ -252,7 +252,7 @@ input:focus {
   40%, 60% { transform: translateX(3px); }
 }
 
-/* ── Botón primario (Iniciar sesión / Continuar) ───────────────────────── */
+/* ── Primary button (log in / continue) ────────────────────────────────── */
 .pf-c-button.pf-m-primary,
 button[type="submit"].pf-c-button {
   font-family: 'Inter', sans-serif !important;
@@ -276,7 +276,7 @@ button[type="submit"].pf-c-button {
   overflow: hidden;
   isolation: isolate;
 }
-/* Destello (sheen) que recorre el botón al pasar el cursor */
+/* Sheen that sweeps across the button on hover */
 .pf-c-button.pf-m-primary::after,
 button[type="submit"].pf-c-button::after {
   content: '';
@@ -314,7 +314,7 @@ button[type="submit"].pf-c-button:hover:not(:disabled) {
   box-shadow: none !important;
 }
 
-/* ── Botón secundario ("Sign up" / Crear cuenta) — ghost legible ───────── */
+/* ── Secondary button ("Sign up" / Crear cuenta) — readable ghost ──────── */
 .pf-c-button.pf-m-secondary,
 .pf-c-button.pf-m-tertiary,
 .pf-c-button.pf-m-link.pf-m-block {
@@ -338,7 +338,7 @@ button[type="submit"].pf-c-button:hover:not(:disabled) {
   text-decoration: none !important;
 }
 
-/* Botón link inline (no-block) */
+/* Inline link button (no-block) */
 .pf-c-button.pf-m-link:not(.pf-m-block) {
   color: var(--glamour-pink) !important;
   font-weight: 600 !important;
@@ -352,7 +352,7 @@ button[type="submit"].pf-c-button:hover:not(:disabled) {
   text-decoration: none !important;
 }
 
-/* ── Links del flow ────────────────────────────────────────────────────── */
+/* ── Flow links ────────────────────────────────────────────────────────── */
 a, .pf-c-login__main-footer-band a {
   color: var(--glamour-pink) !important;
   text-decoration: none !important;
@@ -361,7 +361,7 @@ a, .pf-c-login__main-footer-band a {
 }
 a:hover { color: var(--glamour-pink-dark) !important; opacity: 0.9; }
 
-/* ── Mensajes (error/success/info) ─────────────────────────────────────── */
+/* ── Messages (error/success/info) ─────────────────────────────────────── */
 .pf-c-alert,
 .pf-c-form__helper-text.pf-m-error {
   border-radius: 10px !important;
@@ -389,7 +389,7 @@ a:hover { color: var(--glamour-pink-dark) !important; opacity: 0.9; }
   color: var(--glamour-pink-dark) !important;
 }
 
-/* ── Estados de carga ──────────────────────────────────────────────────── */
+/* ── Loading states ────────────────────────────────────────────────────── */
 .pf-c-spinner,
 ak-loading > div,
 .pf-c-spinner__path {
@@ -409,9 +409,9 @@ input[type="radio"]:checked {
   color: var(--glamour-ink) !important;
 }
 
-/* ── Footer interno del card: "¿No tienes cuenta? Regístrate" ──────────── */
-/* OJO: en Authentik 2025.x este band va DENTRO de la tarjeta blanca, así que
- * el texto debe ser oscuro (no blanco) para ser legible. */
+/* ── Card inner footer: "don't have an account? sign up" ───────────────── */
+/* CAREFUL: in Authentik 2025.x this band goes INSIDE the white card, so
+ * the text must be dark (not white) to be readable. */
 .pf-c-login__main-footer-band {
   background: transparent !important;
   text-align: center !important;
@@ -442,9 +442,9 @@ a#recovery:hover {
   color: var(--glamour-pink-dark) !important;
   text-decoration: underline !important;
 }
-/* El locale `es` de Authentik no traduce "Need an account? Sign up.", así que
- * forzamos el copy español por CSS, scopeado SOLO al item del enlace de
- * registro (a#enroll) para no afectar otros flows (recovery, etc.). */
+/* Authentik's `es` locale does not translate "Need an account? Sign up.", so
+ * we force the Spanish copy via CSS, scoped ONLY to the sign-up link item
+ * (a#enroll) so other flows are not affected (recovery, etc.). */
 .pf-c-login__main-footer-band-item:has(a#enroll) {
   font-size: 0 !important;
 }
@@ -464,7 +464,7 @@ a#recovery:hover {
   font-weight: 600 !important;
 }
 
-/* ── Footer exterior "Powered by authentik" — oculto (branding GLAMOUR) ── */
+/* ── Outer footer "Powered by authentik" — hidden (GLAMOUR branding) ───── */
 .pf-c-login__footer,
 ak-brand-links,
 a[href*="goauthentik.io"],
@@ -472,14 +472,14 @@ a[href*="authentik.io"] {
   display: none !important;
 }
 
-/* ── Avatar (pending user durante enrollment) ──────────────────────────── */
+/* ── Avatar (pending user during enrollment) ───────────────────────────── */
 .pf-c-avatar,
 img.pf-c-avatar {
   border: 2px solid #fff !important;
   box-shadow: 0 0 0 2px var(--glamour-pink), 0 6px 16px rgba(0, 0, 0, 0.18) !important;
 }
 
-/* ── Source buttons (login con Google/etc, si existieran) ──────────────── */
+/* ── Source buttons (login with Google/etc, if any) ────────────────────── */
 .pf-c-login__main-footer-links-item-link {
   border-radius: 10px !important;
   border: 1.5px solid var(--glamour-border) !important;
@@ -501,7 +501,7 @@ img.pf-c-avatar {
   h1.pf-c-title { font-size: 21px !important; }
 }
 
-/* ── Selección de texto en marca ───────────────────────────────────────── */
+/* ── Brand-colored text selection ──────────────────────────────────────── */
 ::selection {
   background: rgba(230, 15, 118, 0.22);
   color: var(--glamour-ink);
@@ -510,21 +510,21 @@ img.pf-c-avatar {
 ::-webkit-scrollbar-thumb { background: rgba(230, 15, 118, 0.55); border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-/* ══ Inicio de sesión: orden y aire del formulario ═══════════════════════
-   El formulario de identificación trae la casilla «Recuérdame» pegada al
-   correo. Se reordena solo con CSS (el HTML es de Authentik): correo,
-   contraseña, «Recuérdame» y el botón, con la casilla justo encima del botón.
-   `:has(.remember-me-switch)` limita todo esto al formulario de entrada; los
-   de registro y recuperación no se tocan. */
+/* ══ Login: order and spacing of the form ════════════════════════════════
+   The identification form brings the "remember me" checkbox stuck to the
+   e-mail. It is reordered with CSS only (the HTML is Authentik's): e-mail,
+   password, "remember me" and the button, with the checkbox right above the button.
+   `:has(.remember-me-switch)` limits all of this to the login form; the
+   sign-up and recovery ones are not touched. */
 form.pf-c-form:has(.remember-me-switch) {
   display: flex !important;
   flex-direction: column !important;
   gap: 0 !important;
 }
-/* El grupo del correo se disuelve para que su etiqueta, su campo y la casilla
-   pasen a ser hijos directos del formulario y se puedan ordenar.
-   Sin el combinador de hijo: Authentik escapa ese carácter al incrustar esta
-   hoja y la regla entera deja de valer. */
+/* The e-mail group is dissolved so its label, its field and the checkbox
+   become direct children of the form and can be ordered.
+   Without the child combinator: Authentik escapes that character when embedding this
+   sheet and the whole rule stops applying. */
 .pf-c-form__group:has(.remember-me-switch) {
   display: contents !important;
 }
@@ -535,7 +535,7 @@ form.pf-c-form:has(.remember-me-switch) ak-flow-input-password { order: 3; margi
 .pf-c-form__group:has(.remember-me-switch) .remember-me-switch { order: 4; }
 form.pf-c-form:has(.remember-me-switch) .pf-c-form__group.pf-m-action { order: 5; margin-top: 6px !important; padding-top: 0 !important; }
 
-/* A quién se está entrando: venía en blanco sobre la tarjeta blanca. */
+/* Who is logging in: it came out white on the white card. */
 form.pf-c-form p:first-child:not(.pf-c-form__helper-text) {
   margin: 0 0 22px !important;
   color: var(--glamour-gray) !important;
@@ -545,7 +545,7 @@ form.pf-c-form p:first-child:not(.pf-c-form__helper-text) {
   text-align: center !important;
 }
 
-/* «Recuérdame»: una fila tocable, en texto normal, con casilla de marca. */
+/* "Remember me": a tappable row, in normal text, with a brand checkbox. */
 .remember-me-switch {
   display: flex !important;
   align-items: center !important;
