@@ -72,8 +72,6 @@ def css_renames(repo):
 
 def apply_css_renames(content, renames):
     """Rewrite a baseline file as if the approved CSS tokens had been renamed."""
-    if not renames:
-        return content
     counter = Counter()
     for line in content.splitlines():
         count, value = line.split("\t", 1)
@@ -155,8 +153,10 @@ def main():
             changed += 1
             continue
         old = target.read_text(encoding="utf-8")
-        if name.endswith(".strings.txt"):
-            old = apply_css_renames(old, css_renames(name.split(".")[0]))
+        renames = css_renames(name.split(".")[0]) if name.endswith(".strings.txt") else {}
+        if renames:
+            old = apply_css_renames(old, renames)
+            content = apply_css_renames(content, {})
         if old == content:
             print(f"ok       {name}")
             continue
