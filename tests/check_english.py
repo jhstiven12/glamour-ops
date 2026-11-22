@@ -5,7 +5,9 @@ inspected: views stay in Spanish.
 
 Categories, per repo:
   paths        files and folders named in Spanish
-  identifiers  Spanish identifiers (declarations in JS, all identifiers elsewhere, CSS classes)
+  identifiers  identifiers with a Spanish word, or with a word that is neither in english-vocab.txt
+               (hunspell en_US + Go stdlib) nor in known-words.txt (project and library terms).
+               Declarations in JS, every identifier elsewhere, class names in CSS.
   comments     comment lines written in Spanish
   test-names   describe/it/t.Run titles written in Spanish
   logs         zerolog messages written in Spanish (Go)
@@ -38,6 +40,15 @@ SPANISH = {
     line.strip() for line in (HERE / "spanish-words.txt").read_text(encoding="utf-8").splitlines()
     if line.strip() and not line.startswith("#")
 }
+def _wordlist(name):
+    path = HERE / name
+    if not path.exists():
+        return set()
+    return {l.strip() for l in path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")}
+
+
+ENGLISH = _wordlist("english-vocab.txt")
+KNOWN = _wordlist("known-words.txt")
 STOPWORDS = {
     "el", "la", "los", "las", "del", "que", "para", "con", "una", "por", "se", "al", "en", "lo", "su",
     "como", "pero", "cuando", "sin", "ya", "esta", "este", "son", "hay", "cada", "desde", "hasta",
@@ -77,8 +88,27 @@ def spanish_word(word):
     return word in SPANISH or (word.endswith("es") and word[:-2] in SPANISH) or (word.endswith("s") and word[:-1] in SPANISH)
 
 
+def english_word(word):
+    if len(word) < 4 or word in ENGLISH or word in KNOWN:
+        return True
+    for suffix in ("s", "es", "ed", "d", "ing", "er", "ers", "ly", "able", "ies", "ied"):
+        if word.endswith(suffix):
+            stem = word[:-len(suffix)]
+            if stem in ENGLISH or stem + "e" in ENGLISH or stem + "y" in ENGLISH or stem[:-1] in ENGLISH and stem[-1:] == stem[-2:-1]:
+                return True
+    return False
+
+
+def offending_word(name):
+    """First word of the identifier that is Spanish or not recognisably English."""
+    for word in words(plain(name)):
+        if spanish_word(word) or not english_word(word):
+            return word
+    return None
+
+
 def spanish_identifier(name):
-    return any(spanish_word(w) for w in words(plain(name)))
+    return offending_word(name) is not None
 
 
 def spanish_prose(text):

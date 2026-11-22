@@ -119,7 +119,6 @@ unidad
 cantidad
 existencias
 kardex
-combo
 
 # generic nouns
 nombre
@@ -155,7 +154,6 @@ boton
 tarjeta
 cabecera
 encabezado
-pie
 barra
 franja
 nube
@@ -166,7 +164,6 @@ vista
 pagina
 ventana
 superficie
-selector
 filtro
 buscador
 busqueda
@@ -401,7 +398,6 @@ sin
 con
 por
 para
-del
 desde
 hasta
 entre
@@ -427,7 +423,6 @@ solo
 tambien
 mas
 menos
-mayor
 menor
 mejor
 peor

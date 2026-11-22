@@ -1,47 +1,47 @@
 {
   "glamour-go": {
-    "paths": 100,
-    "identifiers": 4636,
-    "comments": 5968,
+    "paths": 138,
+    "identifiers": 6503,
+    "comments": 5961,
     "test-names": 10,
     "logs": 78,
     "docs": 5
   },
   "admin-panel": {
-    "paths": 167,
-    "identifiers": 3918,
-    "comments": 3791,
-    "test-names": 1008,
+    "paths": 208,
+    "identifiers": 5514,
+    "comments": 3785,
+    "test-names": 1005,
     "logs": 0,
     "docs": 2
   },
   "pos-frontend": {
-    "paths": 45,
-    "identifiers": 847,
+    "paths": 63,
+    "identifiers": 1259,
     "comments": 805,
-    "test-names": 207,
+    "test-names": 205,
     "logs": 0,
     "docs": 2
   },
   "storefront-next": {
-    "paths": 50,
-    "identifiers": 591,
-    "comments": 1518,
-    "test-names": 338,
+    "paths": 73,
+    "identifiers": 1100,
+    "comments": 1513,
+    "test-names": 335,
     "logs": 0,
     "docs": 1
   },
   "ops": {
-    "paths": 24,
-    "identifiers": 354,
-    "comments": 621,
+    "paths": 30,
+    "identifiers": 707,
+    "comments": 619,
     "test-names": 0,
     "logs": 0,
     "docs": 7
   },
   "print-agent": {
-    "paths": 10,
-    "identifiers": 971,
+    "paths": 30,
+    "identifiers": 1641,
     "comments": 733,
     "test-names": 0,
     "logs": 14,
