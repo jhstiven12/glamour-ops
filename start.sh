@@ -1,44 +1,44 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════════════════
-#  GLAMOUR — Script de inicio orquestado v4 (Docker Compose + Mongo nativo)
+#  GLAMOUR — orchestrated startup script v4 (Docker Compose + native Mongo)
 #
-#  La BASE DE DATOS (MongoDB) NO se conteneriza: corre como servicio nativo de
-#  Linux gestionado por systemd (`mongod.service`). start.sh la prepara
-#  (config + replica set rs0 + health) y luego levanta el resto del stack con
+#  The DATABASE (MongoDB) is NOT containerized: it runs as a native Linux
+#  service managed by systemd (`mongod.service`). start.sh prepares it
+#  (config + replica set rs0 + health) and then brings up the rest of the stack with
 #  docker compose:
-#    Nativo (systemd): mongo
+#    Native (systemd): mongo
 #    Docker:           redis, meilisearch, asynqmon, mailpit, wompi-mock, mercadopago-mock,
-#                      gateway (Kong, compose aparte),
+#                      gateway (Kong, separate compose),
 #                      glamour-api, glamour-pos, storefront, admin-panel,
 #                      pos-frontend
-#  Los contenedores acceden a Mongo vía host.docker.internal:27017.
+#  The containers reach Mongo via host.docker.internal:27017.
 #
-#  Uso:
-#    ./start.sh                       Inicia todos los servicios (build prod)
-#    ./start.sh dev                   Modo desarrollo (hot reload)
-#    ./start.sh stop                  Detiene el stack Docker (Mongo sigue activo)
-#    ./start.sh restart               Reinicia todo
-#    ./start.sh status                Muestra estado de cada servicio + health
-#    ./start.sh logs                  tail -f de TODOS los servicios Docker
-#    ./start.sh logs <servicio>       tail -f de un servicio (incl. mongo)
-#    ./start.sh health                Health check rápido
-#    ./start.sh creds                 Credenciales de prueba por rol
-#    ./start.sh build                 Reconstruye imágenes (sin cache con --no-cache)
-#    ./start.sh db                    Prepara/verifica solo MongoDB nativo
+#  Usage:
+#    ./start.sh                       Starts every service (prod build)
+#    ./start.sh dev                   Development mode (hot reload)
+#    ./start.sh stop                  Stops the Docker stack (Mongo stays up)
+#    ./start.sh restart               Restarts everything
+#    ./start.sh status                Shows the status of each service + health
+#    ./start.sh logs                  tail -f of ALL the Docker services
+#    ./start.sh logs <service>        tail -f of one service (incl. mongo)
+#    ./start.sh health                Quick health check
+#    ./start.sh creds                 Test credentials per role
+#    ./start.sh build                 Rebuilds images (without cache with --no-cache)
+#    ./start.sh db                    Prepares/checks only the native MongoDB
 #
-#  El GATEWAY (Kong, :8000) es la entrada de los tres frontends desde la
-#  migración del 2026-09-09: los paneles lo tienen como target del proxy de
-#  vite y la tienda en su .env.local. Por eso el arranque espera a que responda
-#  y aborta si no lo hace; 6010/6001 siguen abiertos, pero ya solo sirven para
-#  depurar. Para arrancar sin él (trabajo de backend a secas):
-#  GATEWAY_OPTIONAL=1 ./start.sh — los frontends quedarán sin API.
+#  The GATEWAY (Kong, :8000) has been the entry point of the three frontends since
+#  the 2026-09-09 migration: the panels have it as the target of the vite
+#  proxy and the store in its .env.local. That is why startup waits for it to answer
+#  and aborts if it does not; 6010/6001 stay open, but they are only useful for
+#  debugging now. To start without it (plain backend work):
+#  GATEWAY_OPTIONAL=1 ./start.sh — the frontends will have no API.
 #
-#  Requisitos: bash ≥4, docker, docker compose v2, curl, python3,
-#              mongod + mongosh (paquete mongodb-org), systemd, sudo
+#  Requirements: bash ≥4, docker, docker compose v2, curl, python3,
+#                mongod + mongosh (mongodb-org package), systemd, sudo
 # ═══════════════════════════════════════════════════════════════════════════
 set -uo pipefail
 
-# ── Configuración ──────────────────────────────────────────────────────────
+# ── Configuration ──────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 LOG_DIR="${PROJECT_DIR}/logs/startup"
@@ -47,17 +47,17 @@ ORCH_RETENTION=5
 
 cd "$PROJECT_DIR"
 
-# ── MongoDB nativo (NO contenerizado) ───────────────────────────────────────
-# Mongo corre como servicio de Linux (systemd). start.sh garantiza config +
-# replica set + arranque antes de levantar el stack Docker.
-MONGO_SERVICE="mongod"                 # unit de systemd
+# ── Native MongoDB (NOT containerized) ──────────────────────────────────────
+# Mongo runs as a Linux service (systemd). start.sh guarantees config +
+# replica set + startup before bringing up the Docker stack.
+MONGO_SERVICE="mongod"                 # systemd unit
 MONGO_PORT=27017
-MONGO_RS="rs0"                         # replica set de un solo nodo (transacciones)
+MONGO_RS="rs0"                         # single-node replica set (transactions)
 MONGO_CONF="/etc/mongod.conf"
 MONGO_LOG="/var/log/mongodb/mongod.log"
 
-# Mapa servicio compose → nombre contenedor (para logs y status).
-# Mongo NO está aquí: es nativo y se gestiona aparte.
+# Map compose service → container name (for logs and status).
+# Mongo is NOT here: it is native and managed separately.
 declare -A COMPOSE_SVC=(
   [redis]=glamour-redis
   [meilisearch]=glamour-meili
@@ -73,7 +73,7 @@ declare -A COMPOSE_SVC=(
   [pos-frontend]=glamour-pos-frontend
 )
 
-# Mapa nombre amigable → servicio compose (para `logs <nombre>`)
+# Map friendly name → compose service (for `logs <name>`)
 declare -A LOG_ALIASES=(
   [backend]=api
   [pos-backend]=pos
@@ -90,7 +90,7 @@ declare -A LOG_ALIASES=(
   [db]=mongo
 )
 
-# Puertos para health checks HTTP
+# Ports for HTTP health checks
 declare -A PORTS=(
   [mongo]=27017
   [redis]=6379
@@ -106,7 +106,7 @@ declare -A PORTS=(
   [pos-frontend]=3002
 )
 
-# Colores
+# Colors
 C_RED='\033[38;5;196m'; C_GREEN='\033[38;5;46m'; C_YELLOW='\033[38;5;226m'
 C_CYAN='\033[38;5;51m'; C_MAGENTA='\033[38;5;201m'; C_PINK='\033[38;5;198m'
 C_WHITE='\033[38;5;231m'; C_GRAY='\033[38;5;240m'
@@ -136,7 +136,7 @@ step()  { echo -e "\n${C_PINK}>> ${B}$*${N}"; orch_log info lifecycle "step: $*"
 
 require_cmd() {
   if ! command -v "$1" &>/dev/null; then
-    fail "Comando requerido no encontrado: ${B}$1${N}"
+    fail "Required command not found: ${B}$1${N}"
     exit 1
   fi
 }
@@ -149,7 +149,7 @@ wait_http() {
       return 0
     fi
     if (( elapsed >= timeout )); then
-      fail "${label} no respondió (${url} → HTTP ${code}) después de ${timeout}s"
+      fail "${label} did not answer (${url} → HTTP ${code}) after ${timeout}s"
       return 1
     fi
     sleep 1; elapsed=$((elapsed + 1))
@@ -194,30 +194,30 @@ dc() {
   docker compose "${compose_args[@]}" "$@"
 }
 
-# El stack de observabilidad (Vector + OpenSearch + Prometheus + Data Prepper)
-# vive en su propio compose porque tiene un ciclo de vida distinto: se puede
-# reiniciar sin tocar la tienda, y arranca mucho más lento (JVM).
+# The observability stack (Vector + OpenSearch + Prometheus + Data Prepper)
+# lives in its own compose because it has a different lifecycle: it can be
+# restarted without touching the store, and it starts much more slowly (JVM).
 dco() {
   docker compose -f "${SCRIPT_DIR}/observability/docker-compose.yml" "$@"
 }
 
-# Kong vive en su propio compose, pero YA NO es opcional: desde la migración
-# de los frontends (2026-09-09) los tres hablan con la API por :8000 —proxy de
-# vite en los dos paneles, .env.local en la tienda—, así que sin gateway las
-# tres UIs se quedan sin API. Los puertos directos (6010/6001) siguen abiertos,
-# pero solo para depurar a mano.
+# Kong lives in its own compose, but it is NO LONGER optional: since the migration
+# of the frontends (2026-09-09) all three talk to the API through :8000 —vite
+# proxy in the two panels, .env.local in the store—, so without the gateway the
+# three UIs have no API. The direct ports (6010/6001) stay open,
+# but only for debugging by hand.
 dcg() {
   docker compose -f "${SCRIPT_DIR}/gateway/docker-compose.yml" "$@"
 }
 
-# Logs del gateway: no está en el compose principal, y su servicio ahí se llama
-# `kong` (el contenedor es glamour-kong). Sin esto, `logs gateway` intentaba
-# `docker compose logs gateway` contra el compose de la tienda y fallaba.
+# Gateway logs: it is not in the main compose, and its service there is called
+# `kong` (the container is glamour-kong). Without this, `logs gateway` tried
+# `docker compose logs gateway` against the store's compose and failed.
 gateway_logs() {
   dcg logs -f --tail=50 kong
 }
 
-# Verifica si un contenedor está running + healthy
+# Checks whether a container is running + healthy
 container_healthy() {
   local name=$1
   local status
@@ -232,8 +232,8 @@ container_running() {
   [[ "$(docker inspect --format '{{.State.Status}}' "$1" 2>/dev/null || echo "missing")" == "running" ]]
 }
 
-# ── MongoDB nativo (systemd) ─────────────────────────────────────────────────
-# Ejecuta un comando con privilegios: directo si ya somos root, vía sudo si no.
+# ── Native MongoDB (systemd) ─────────────────────────────────────────────────
+# Runs a command with privileges: directly if we are already root, via sudo otherwise.
 sudo_run() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     "$@"
@@ -242,24 +242,24 @@ sudo_run() {
   fi
 }
 
-# mongosh local (al puerto del host). Silencioso, devuelve el exit code del eval.
+# Local mongosh (to the host port). Quiet, returns the exit code of the eval.
 mongo_eval() {
   mongosh --quiet --port "$MONGO_PORT" --eval "$1" "${@:2}"
 }
 
 mongo_service_active() { systemctl is-active --quiet "$MONGO_SERVICE"; }
 
-# ¿El daemon acepta conexiones en el puerto?
+# Does the daemon accept connections on the port?
 mongo_ping() {
   mongo_eval 'db.adminCommand("ping").ok' &>/dev/null
 }
 
-# Espera a que Mongo acepte conexiones.
+# Waits for Mongo to accept connections.
 wait_mongo() {
   local timeout=${1:-30} elapsed=0
   while ! mongo_ping; do
     if (( elapsed >= timeout )); then
-      fail "MongoDB no respondió en ${timeout}s (puerto ${MONGO_PORT})"
+      fail "MongoDB did not answer within ${timeout}s (port ${MONGO_PORT})"
       return 1
     fi
     sleep 1; elapsed=$((elapsed + 1))
@@ -267,18 +267,18 @@ wait_mongo() {
   return 0
 }
 
-# Asegura que /etc/mongod.conf tenga replSet rs0 y bind accesible desde Docker.
-# Idempotente: solo escribe (y pide restart) si falta algo. Hace backup .bak.
-# Devuelve 0 = sin cambios, 1 = config modificada (requiere restart).
+# Makes sure /etc/mongod.conf has replSet rs0 and a bind reachable from Docker.
+# Idempotent: it only writes (and asks for a restart) if something is missing. Makes a .bak backup.
+# Returns 0 = no changes, 1 = config modified (restart required).
 ensure_mongo_config() {
   if [[ ! -f "$MONGO_CONF" ]]; then
-    warn "No existe ${MONGO_CONF}; se omite ajuste de config (usa defaults del daemon)"
+    warn "${MONGO_CONF} does not exist; config adjustment skipped (the daemon defaults apply)"
     return 0
   fi
 
   local need_replset=1 need_bind=1
   grep -qE "^\s*replSetName:\s*${MONGO_RS}\b" "$MONGO_CONF" && need_replset=0
-  # bind correcto si escucha en todas las interfaces (0.0.0.0 o bindIpAll)
+  # the bind is correct if it listens on every interface (0.0.0.0 or bindIpAll)
   grep -qE '^\s*bindIp:\s*0\.0\.0\.0' "$MONGO_CONF" && need_bind=0
   grep -qE '^\s*bindIpAll:\s*true'    "$MONGO_CONF" && need_bind=0
 
@@ -286,23 +286,23 @@ ensure_mongo_config() {
     return 0
   fi
 
-  step "Ajustando ${MONGO_CONF} (replica set + bind para Docker)"
+  step "Adjusting ${MONGO_CONF} (replica set + bind for Docker)"
   local tmp backup
   tmp=$(mktemp)
   cp "$MONGO_CONF" "$tmp"
 
   if (( need_bind )); then
-    # Mongo debe escuchar en la interfaz del bridge de Docker para que los
-    # contenedores lleguen vía host.docker.internal. 0.0.0.0 = solo dev local
-    # (misma exposición que tenía el contenedor con el puerto publicado).
+    # Mongo must listen on the Docker bridge interface so that the
+    # containers reach it via host.docker.internal. 0.0.0.0 = local dev only
+    # (same exposure the container had with the published port).
     sed -i -E 's/^(\s*bindIp:\s*).*/\10.0.0.0/' "$tmp"
-    info "bindIp → 0.0.0.0 (accesible desde contenedores)"
+    info "bindIp → 0.0.0.0 (reachable from containers)"
   fi
 
   if (( need_replset )); then
-    # Bloque replication de nivel superior. El '#replication:' del template
-    # está comentado, así que añadimos uno real al final (YAML válido).
-    printf '\n# Añadido por start.sh: replica set de un nodo para transacciones\nreplication:\n  replSetName: %s\n' "$MONGO_RS" >> "$tmp"
+    # Top-level replication block. The template's '#replication:' is
+    # commented out, so we append a real one at the end (valid YAML).
+    printf '\n# Added by start.sh: single-node replica set for transactions\nreplication:\n  replSetName: %s\n' "$MONGO_RS" >> "$tmp"
     info "replication.replSetName → ${MONGO_RS}"
   fi
 
@@ -310,68 +310,68 @@ ensure_mongo_config() {
   sudo_run cp "$MONGO_CONF" "$backup"
   sudo_run cp "$tmp" "$MONGO_CONF"
   rm -f "$tmp"
-  ok "Config actualizada (backup: ${backup})"
+  ok "Config updated (backup: ${backup})"
   return 1
 }
 
-# Inicia/habilita mongod; reinicia si la config cambió.
+# Starts/enables mongod; restarts it if the config changed.
 ensure_mongo_running() {
   local config_changed=$1
   if mongo_service_active; then
     if (( config_changed )); then
-      info "Reiniciando ${MONGO_SERVICE} (config modificada)..."
+      info "Restarting ${MONGO_SERVICE} (config modified)..."
       sudo_run systemctl restart "$MONGO_SERVICE"
     else
-      ok "${MONGO_SERVICE} ya está activo"
+      ok "${MONGO_SERVICE} is already active"
     fi
   else
-    info "Arrancando ${MONGO_SERVICE}..."
+    info "Starting ${MONGO_SERVICE}..."
     sudo_run systemctl start "$MONGO_SERVICE"
   fi
-  # Que sobreviva a reinicios del equipo.
+  # So that it survives reboots of the machine.
   systemctl is-enabled --quiet "$MONGO_SERVICE" 2>/dev/null || sudo_run systemctl enable "$MONGO_SERVICE" &>/dev/null || true
 
   if ! wait_mongo 30; then
-    fail "MongoDB no quedó disponible. Revisa: sudo journalctl -u ${MONGO_SERVICE} -n 50"
+    fail "MongoDB did not become available. Check: sudo journalctl -u ${MONGO_SERVICE} -n 50"
     return 1
   fi
-  ok "MongoDB escuchando en localhost:${MONGO_PORT}"
+  ok "MongoDB listening on localhost:${MONGO_PORT}"
 }
 
-# Inicializa el replica set rs0 si aún no está configurado.
+# Initializes the rs0 replica set if it is not configured yet.
 ensure_mongo_replset() {
-  # rs.status().ok == 1 → ya inicializado y con miembro.
+  # rs.status().ok == 1 → already initialized and with a member.
   if mongo_eval 'quit(rs.status().ok === 1 ? 0 : 1)' &>/dev/null; then
-    ok "Replica set ${MONGO_RS} ya inicializado"
+    ok "Replica set ${MONGO_RS} already initialized"
     return 0
   fi
-  info "Inicializando replica set ${MONGO_RS} (nodo único)..."
+  info "Initializing replica set ${MONGO_RS} (single node)..."
   if ! mongo_eval "rs.initiate({_id:'${MONGO_RS}',members:[{_id:0,host:'127.0.0.1:${MONGO_PORT}'}]})" &>/dev/null; then
-    warn "rs.initiate falló (¿replicación no habilitada en ${MONGO_CONF}?)"
-    warn "La app funcionará en modo standalone (sin transacciones atómicas)"
+    warn "rs.initiate failed (replication not enabled in ${MONGO_CONF}?)"
+    warn "The app will run in standalone mode (no atomic transactions)"
     return 0
   fi
-  # Esperar a que el nodo sea PRIMARY.
+  # Wait for the node to become PRIMARY.
   local i
   for i in $(seq 1 30); do
     if mongo_eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' &>/dev/null; then
-      ok "Replica set ${MONGO_RS} listo (nodo PRIMARY)"
+      ok "Replica set ${MONGO_RS} ready (PRIMARY node)"
       return 0
     fi
     sleep 1
   done
-  warn "El replica set se inició pero no alcanzó estado PRIMARY a tiempo"
+  warn "The replica set was initiated but did not reach PRIMARY state in time"
 }
 
-# Orquesta toda la preparación de Mongo nativo.
+# Orchestrates the whole native Mongo preparation.
 ensure_mongo() {
-  step "Preparando MongoDB (servicio nativo de Linux, NO contenerizado)"
+  step "Preparing MongoDB (native Linux service, NOT containerized)"
   require_cmd mongosh
   require_cmd systemctl
 
   if ! command -v mongod &>/dev/null && ! systemctl list-unit-files "${MONGO_SERVICE}.service" &>/dev/null; then
-    fail "MongoDB no está instalado como servicio nativo"
-    fail "  → instala el paquete mongodb-org y habilita ${MONGO_SERVICE}.service"
+    fail "MongoDB is not installed as a native service"
+    fail "  → install the mongodb-org package and enable ${MONGO_SERVICE}.service"
     fail "  → docs: https://www.mongodb.com/docs/manual/installation/"
     return 1
   fi
@@ -395,7 +395,7 @@ show_banner() {
  ╚═════╝ ╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═╝
 EOF
   echo -e "${N}"
-  echo -e "  ${C_CYAN}sys.init // GLAMOUR CORE SYSTEM v4 (Docker + Mongo nativo)${N}"
+  echo -e "  ${C_CYAN}sys.init // GLAMOUR CORE SYSTEM v4 (Docker + native Mongo)${N}"
   if [[ "${DEV_MODE:-0}" == 1 ]]; then
     echo -e "  ${C_YELLOW}MODE: DEVELOPMENT (hot reload)${N}"
   else
@@ -406,7 +406,7 @@ EOF
 }
 
 # ══════════════════════════════════════════════════════════════════════════
-#  INICIO
+#  START
 # ══════════════════════════════════════════════════════════════════════════
 
 start_all() {
@@ -414,94 +414,94 @@ start_all() {
   prepare_dirs
   rotate_orchestrator_log
 
-  step "Verificando dependencias"
+  step "Checking dependencies"
   require_cmd docker
   require_cmd curl
   require_cmd python3
 
   if ! docker compose version &>/dev/null; then
-    fail "docker compose v2 no disponible"
-    fail "  → instala: sudo dnf install docker-compose-plugin"
+    fail "docker compose v2 not available"
+    fail "  → install: sudo dnf install docker-compose-plugin"
     exit 1
   fi
-  ok "Docker + Compose v2 detectados"
+  ok "Docker + Compose v2 detected"
 
-  step "Verificando .env"
+  step "Checking .env"
   if [[ ! -f "${PROJECT_DIR}/glamour-go/.env" ]]; then
-    fail "glamour-go/.env no encontrado"
-    info "Copiando desde .env.example..."
+    fail "glamour-go/.env not found"
+    info "Copying from .env.example..."
     cp "${PROJECT_DIR}/glamour-go/.env.example" "${PROJECT_DIR}/glamour-go/.env" 2>/dev/null || true
-    warn "Se creó .env por defecto — verifica credenciales"
+    warn "A default .env was created — check the credentials"
   else
-    ok ".env detectado"
+    ok ".env detected"
   fi
 
-  # Mongo es nativo (systemd): debe estar listo ANTES de levantar el stack,
-  # porque los backends ya no esperan al contenedor (depends_on lo quitamos).
+  # Mongo is native (systemd): it must be ready BEFORE bringing up the stack,
+  # because the backends no longer wait for the container (we removed depends_on).
   if ! ensure_mongo; then
-    fail "No se pudo preparar MongoDB nativo — abortando"
+    fail "Could not prepare the native MongoDB — aborting"
     return 1
   fi
 
-  step "Construyendo imágenes $([[ "${DEV_MODE:-0}" == 1 ]] && echo '(dev)'  || echo '(prod)')"
+  step "Building images $([[ "${DEV_MODE:-0}" == 1 ]] && echo '(dev)'  || echo '(prod)')"
   if dc build --quiet 2>&1 | tail -5; then
-    ok "Imágenes construidas"
+    ok "Images built"
   else
-    fail "Error construyendo imágenes"
-    fail "  → revisa el output de: dc build"
+    fail "Error building images"
+    fail "  → check the output of: dc build"
     return 1
   fi
 
-  step "Levantando stack de observabilidad"
+  step "Bringing up the observability stack"
   info "docker compose -f observability/docker-compose.yml up -d..."
   if dco up -d 2>&1; then
-    ok "Observabilidad levantada"
+    ok "Observability up"
   else
-    # No es fatal: la tienda funciona sin observabilidad (el sink OTel y el
-    # tracer quedan en noop si no hay backend al que exportar).
-    warn "observabilidad no levantó — el stack sigue sin telemetría"
+    # Not fatal: the store works without observability (the OTel sink and the
+    # tracer stay as noop if there is no backend to export to).
+    warn "observability did not come up — the stack continues without telemetry"
   fi
 
-  step "Levantando stack completo"
+  step "Bringing up the full stack"
   info "docker compose up -d..."
   if ! dc up -d 2>&1; then
-    fail "docker compose up falló"
+    fail "docker compose up failed"
     return 1
   fi
 
-  # Va DESPUÉS de `dc up -d` a propósito: el compose de Kong declara
-  # `glamour_default` como red externa y quien la crea es el stack principal.
-  # Adelantarlo rompe el primer arranque en una máquina limpia (y precrear la
-  # red a mano hace que compose luego se queje de las labels).
-  step "Levantando gateway (Kong)"
+  # It goes AFTER `dc up -d` on purpose: Kong's compose declares
+  # `glamour_default` as an external network and the main stack is the one that creates it.
+  # Moving it earlier breaks the first start on a clean machine (and pre-creating the
+  # network by hand makes compose complain about the labels later).
+  step "Bringing up the gateway (Kong)"
   info "docker compose -f gateway/docker-compose.yml up -d..."
   if dcg up -d 2>&1 && wait_http "http://localhost:8100/status" 40 "gateway"; then
-    ok "Gateway levantado → http://localhost:${PORTS[gateway]}"
+    ok "Gateway up → http://localhost:${PORTS[gateway]}"
   elif [[ "${GATEWAY_OPTIONAL:-0}" == 1 ]]; then
-    warn "gateway no levantó — GATEWAY_OPTIONAL=1: sigo, pero los frontends se quedan sin API"
+    warn "gateway did not come up — GATEWAY_OPTIONAL=1: continuing, but the frontends have no API"
   else
-    # Antes esto era un warn ("el stack sigue por los puertos directos"): dejó
-    # de ser cierto cuando los frontends se migraron al gateway.
-    fail "El gateway no levantó y los tres frontends dependen de él (:8000)"
+    # This used to be a warn ("the stack continues through the direct ports"): it
+    # stopped being true when the frontends were migrated to the gateway.
+    fail "The gateway did not come up and the three frontends depend on it (:8000)"
     fail "  → logs:  docker compose -f ops/gateway/docker-compose.yml logs kong"
-    fail "  → causa habitual: kong.yml inválido (el contenedor queda unhealthy)"
-    fail "  → arrancar igualmente: GATEWAY_OPTIONAL=1 ./start.sh"
+    fail "  → usual cause: invalid kong.yml (the container stays unhealthy)"
+    fail "  → start anyway: GATEWAY_OPTIONAL=1 ./start.sh"
     return 1
   fi
 
-  step "Esperando health checks (puede tardar 30-60s)"
+  step "Waiting for health checks (may take 30-60s)"
   local checks=(
     "observability http://localhost:${PORTS[observability]}/api/status  90"
     "meilisearch http://localhost:${PORTS[meilisearch]}/health 30"
-    # Mailpit es el buzón de dev: si no está, los correos transaccionales se
-    # pierden en silencio (el mailer no revienta, solo no entrega).
+    # Mailpit is the dev mailbox: if it is missing, transactional e-mails are
+    # silently lost (the mailer does not blow up, it just does not deliver).
     "mailpit     http://localhost:${PORTS[mailpit]}/livez     20"
     "mercadopago-mock http://localhost:${PORTS[mercadopago-mock]}/health 20"
     "api         http://localhost:${PORTS[api]}/health       30"
     "pos         http://localhost:${PORTS[pos]}/health        30"
-    # Los mismos dos backends, pero por donde entran los frontends. Si el
-    # directo responde y el del gateway no, el fallo está en las rutas de
-    # kong.yml, no en Go.
+    # The same two backends, but through the frontends' entry point. If the
+    # direct one answers and the gateway one does not, the fault is in the routes of
+    # kong.yml, not in Go.
     "gw:api      http://localhost:${PORTS[gateway]}/health      20"
     "gw:pos      http://localhost:${PORTS[gateway]}/pos/health  20"
     "storefront  http://localhost:${PORTS[storefront]}        30"
@@ -512,35 +512,35 @@ start_all() {
   for chk in "${checks[@]}"; do
     local name url timeout
     read -r name url timeout <<< "$chk"
-    info "Esperando ${name}..."
+    info "Waiting for ${name}..."
     if wait_http "$url" "$timeout" "$name" 2>/dev/null; then
-      ok "${name} listo → ${url}"
+      ok "${name} ready → ${url}"
     else
-      warn "${name} no respondió en ${timeout}s"
+      warn "${name} did not answer within ${timeout}s"
       ((failed++))
     fi
   done
 
-  # ── Resumen ──────────────────────────────────────────────────────────
+  # ── Summary ──────────────────────────────────────────────────────────
   echo ""; echo -e "${C_MAGENTA}═══════════════════════════════════════════════════${N}"
   if (( failed == 0 )); then
-    echo -e "  ${C_GREEN}${B}✔ Todos los servicios iniciados correctamente${N}"
+    echo -e "  ${C_GREEN}${B}✔ All services started successfully${N}"
   else
-    echo -e "  ${C_YELLOW}${B}⚠ ${failed} servicio(s) con problemas${N}"
-    info "Revisa: ./start.sh logs <servicio>"
+    echo -e "  ${C_YELLOW}${B}⚠ ${failed} service(s) with problems${N}"
+    info "Check: ./start.sh logs <service>"
   fi
   echo -e "${C_MAGENTA}═══════════════════════════════════════════════════${N}"
 
   echo -e "  ${B}URLs:${N}"
-  echo -e "  ${C_CYAN}🛒 Tienda:${N}      http://localhost:${PORTS[storefront]}"
+  echo -e "  ${C_CYAN}🛒 Store:${N}       http://localhost:${PORTS[storefront]}"
   echo -e "  ${C_CYAN}📊 Admin:${N}       http://localhost:${PORTS[admin]}"
   echo -e "  ${C_CYAN}🖥  POS:${N}         http://localhost:${PORTS[pos-frontend]}"
-  echo -e "  ${C_CYAN}⚙️  API:${N}         http://localhost:${PORTS[gateway]}/api/v1 ${D}(por el gateway · directo :${PORTS[api]} para depurar)${N}"
-  echo -e "  ${C_CYAN}🔍 Búsqueda:${N}    http://localhost:${PORTS[meilisearch]}"
-  echo -e "  ${C_CYAN}📈 Observabilidad:${N} http://localhost:${PORTS[observability]}"
-  echo -e "  ${C_CYAN}📧 Correo (mock):${N}  http://localhost:${PORTS[mailpit]} ${D}(Mailpit · SMTP :1025)${N}"
-  echo -e "  ${C_CYAN}🚪 Gateway:${N}     http://localhost:${PORTS[gateway]} ${D}(Kong · entrada de los 3 frontends)${N}"
-  echo -e "  ${C_CYAN}🗄  MongoDB:${N}     mongodb://localhost:${MONGO_PORT} ${D}(nativo, systemd)${N}"
+  echo -e "  ${C_CYAN}⚙️  API:${N}         http://localhost:${PORTS[gateway]}/api/v1 ${D}(through the gateway · direct :${PORTS[api]} for debugging)${N}"
+  echo -e "  ${C_CYAN}🔍 Search:${N}      http://localhost:${PORTS[meilisearch]}"
+  echo -e "  ${C_CYAN}📈 Observability:${N} http://localhost:${PORTS[observability]}"
+  echo -e "  ${C_CYAN}📧 Mail (mock):${N}    http://localhost:${PORTS[mailpit]} ${D}(Mailpit · SMTP :1025)${N}"
+  echo -e "  ${C_CYAN}🚪 Gateway:${N}     http://localhost:${PORTS[gateway]} ${D}(Kong · entry point of the 3 frontends)${N}"
+  echo -e "  ${C_CYAN}🗄  MongoDB:${N}     mongodb://localhost:${MONGO_PORT} ${D}(native, systemd)${N}"
   echo ""
   echo -e "  ${D}./start.sh status | logs <svc> | health | creds | stop | restart | build${N}"
   echo ""
@@ -553,29 +553,29 @@ start_all() {
 # ══════════════════════════════════════════════════════════════════════════
 
 stop_all() {
-  step "Deteniendo el stack Docker"
+  step "Stopping the Docker stack"
   info "docker compose down..."
   if dc down --remove-orphans 2>&1; then
-    ok "Stack Docker detenido"
+    ok "Docker stack stopped"
   else
-    fail "docker compose down falló"
+    fail "docker compose down failed"
   fi
-  info "deteniendo gateway..."
+  info "stopping the gateway..."
   if dcg down --remove-orphans 2>&1; then
-    ok "Gateway detenido"
+    ok "Gateway stopped"
   else
-    warn "no se pudo detener el gateway"
+    warn "could not stop the gateway"
   fi
-  info "deteniendo observabilidad..."
+  info "stopping observability..."
   if dco down --remove-orphans 2>&1; then
-    ok "Observabilidad detenida"
+    ok "Observability stopped"
   else
-    warn "no se pudo detener la observabilidad"
+    warn "could not stop observability"
   fi
-  # MongoDB es un servicio de Linux, NO se detiene con el stack. Sigue activo
-  # para no perder disponibilidad de datos ni interrumpir otros consumidores.
+  # MongoDB is a Linux service, it is NOT stopped with the stack. It stays active
+  # so that data availability is not lost nor other consumers interrupted.
   if mongo_service_active; then
-    info "MongoDB (nativo) sigue activo — detenlo aparte con: sudo systemctl stop ${MONGO_SERVICE}"
+    info "MongoDB (native) stays active — stop it separately with: sudo systemctl stop ${MONGO_SERVICE}"
   fi
   orch_log info lifecycle "docker stack stopped (native mongo left running)"
 }
@@ -587,7 +587,7 @@ stop_all() {
 show_status() {
   echo ""
   printf "  ${B}%-16s %-7s %-20s %-12s %-10s %s${N}\n" \
-    "SERVICIO" "PUERTO" "CONTENEDOR" "TECNOLOGÍA" "ESTADO" "HEALTH"
+    "SERVICE" "PORT" "CONTAINER" "TECHNOLOGY" "STATUS" "HEALTH"
   printf "  ${D}%-16s %-7s %-20s %-12s %-10s %s${N}\n" \
     "────────────────" "───────" "────────────────────" "────────────" "──────────" "──────────"
 
@@ -595,10 +595,10 @@ show_status() {
     [mongo]="MongoDB 7"
     [redis]="Redis 7"
     [meilisearch]="Meilisearch"
-    [observability]="Observabilidad (Vector + OpenSearch)"
+    [observability]="Observability (Vector + OpenSearch)"
     [gateway]="Kong 3.9 (gateway)"
     [asynqmon]="Asynqmon"
-    [mailpit]="Mailpit (mock correo)"
+    [mailpit]="Mailpit (mail mock)"
     [mercadopago-mock]="Mercado Pago (mock)"
     [api]="Go (Fiber v2)"
     [pos]="Go (Fiber v2)"
@@ -613,7 +613,7 @@ show_status() {
     local port="${PORTS[$svc]:-—}"
     local tech="${TECH[$svc]:-—}"
 
-    # Mongo no es un contenedor: lo reportamos como servicio systemd nativo.
+    # Mongo is not a container: we report it as a native systemd service.
     if [[ "$svc" == "mongo" ]]; then
       local m_state m_health
       if mongo_service_active; then
@@ -659,31 +659,31 @@ show_status() {
   done
 
   echo ""
-  echo -e "  ${C_PINK}>> ${B}ENLACES DE ACCESO${N}"
+  echo -e "  ${C_PINK}>> ${B}ACCESS LINKS${N}"
   echo -e "  ${C_GRAY}Storefront:    ${C_CYAN}http://localhost:${PORTS[storefront]}${N}"
   echo -e "  ${C_GRAY}Admin Panel:   ${C_CYAN}http://localhost:${PORTS[admin]}${N}"
   echo -e "  ${C_GRAY}POS Frontend:  ${C_CYAN}http://localhost:${PORTS[pos-frontend]}${N}"
-  echo -e "  ${C_GRAY}Backend API:   ${C_CYAN}http://localhost:${PORTS[gateway]}/health ${D}· directo :${PORTS[api]}/health (depuración)${N}"
-  echo -e "  ${C_GRAY}Observabilidad:${C_CYAN} http://localhost:${PORTS[observability]}${N}"
-  echo -e "  ${C_GRAY}Gateway (Kong):${C_CYAN} http://localhost:${PORTS[gateway]} ${D}· métricas :8100/metrics · lo usan los 3 frontends${N}"
+  echo -e "  ${C_GRAY}Backend API:   ${C_CYAN}http://localhost:${PORTS[gateway]}/health ${D}· direct :${PORTS[api]}/health (debugging)${N}"
+  echo -e "  ${C_GRAY}Observability: ${C_CYAN}http://localhost:${PORTS[observability]}${N}"
+  echo -e "  ${C_GRAY}Gateway (Kong):${C_CYAN} http://localhost:${PORTS[gateway]} ${D}· metrics :8100/metrics · used by the 3 frontends${N}"
   echo -e "  ${C_GRAY}Meilisearch:   ${C_CYAN}http://localhost:${PORTS[meilisearch]}/health${N}"
   echo -e "  ${C_GRAY}Asynqmon:      ${C_CYAN}http://localhost:8081${N}"
-  echo -e "  ${C_GRAY}Mailpit:       ${C_CYAN}http://localhost:${PORTS[mailpit]} ${D}· SMTP localhost:1025 (todo el correo de dev cae aquí)${N}"
-  echo -e "  ${C_GRAY}Mercado Pago:  ${C_CYAN}http://localhost:${PORTS[mercadopago-mock]}/checkout ${D}· mock de Checkout Pro${N}"
-  echo -e "  ${C_GRAY}MongoDB:       ${C_CYAN}mongodb://localhost:${MONGO_PORT} ${D}(nativo · systemd:${MONGO_SERVICE})${N}"
+  echo -e "  ${C_GRAY}Mailpit:       ${C_CYAN}http://localhost:${PORTS[mailpit]} ${D}· SMTP localhost:1025 (all dev mail lands here)${N}"
+  echo -e "  ${C_GRAY}Mercado Pago:  ${C_CYAN}http://localhost:${PORTS[mercadopago-mock]}/checkout ${D}· Checkout Pro mock${N}"
+  echo -e "  ${C_GRAY}MongoDB:       ${C_CYAN}mongodb://localhost:${MONGO_PORT} ${D}(native · systemd:${MONGO_SERVICE})${N}"
 
   echo ""
-  echo -e "  ${D}Logs: ./start.sh logs <servicio>  (api, pos, mercadopago, storefront, admin, ...)${N}"
+  echo -e "  ${D}Logs: ./start.sh logs <service>  (api, pos, mercadopago, storefront, admin, ...)${N}"
   echo -e "  ${D}Mode: $([[ "${DEV_MODE:-0}" == 1 ]] && echo 'development' || echo 'production')${N}"
 }
 
 # ══════════════════════════════════════════════════════════════════════════
-#  HEALTH — verifica todos los endpoints HTTP
+#  HEALTH — checks every HTTP endpoint
 # ══════════════════════════════════════════════════════════════════════════
 
 run_health() {
   echo ""
-  printf "  ${B}%-16s %-7s %-30s %s${N}\n" "SERVICIO" "PUERTO" "URL" "ESTADO"
+  printf "  ${B}%-16s %-7s %-30s %s${N}\n" "SERVICE" "PORT" "URL" "STATUS"
   printf "  ${D}%-16s %-7s %-30s %s${N}\n" "────────────────" "───────" "──────────────────────────────" "──────────"
 
   declare -A HEALTH_URLS=(
@@ -692,11 +692,11 @@ run_health() {
     [meilisearch]="http://localhost:${PORTS[meilisearch]}/health"
     [observability]="http://localhost:${PORTS[observability]}/api/status"
     [gateway]="http://localhost:8100/status"
-    # El gateway vivo no implica que enrute: estas dos filas recorren el mismo
-    # camino que los frontends (catch-all /api/v1 y prefijo /pos).
+    # A live gateway does not mean it routes: these two rows walk the same
+    # path as the frontends (catch-all /api/v1 and the /pos prefix).
     [gateway:api]="http://localhost:${PORTS[gateway]}/health"
     [gateway:pos]="http://localhost:${PORTS[gateway]}/pos/health"
-    # Mailpit: /livez responde 200 en cuanto la bandeja acepta SMTP.
+    # Mailpit: /livez answers 200 as soon as the mailbox accepts SMTP.
     [mailpit]="http://localhost:${PORTS[mailpit]}/livez"
     [mercadopago-mock]="http://localhost:${PORTS[mercadopago-mock]}/health"
     [api]="http://localhost:${PORTS[api]}/health"
@@ -712,28 +712,28 @@ run_health() {
     [[ "$svc" == gateway:* ]] && port="${PORTS[gateway]}"
     local stat_str
 
-    # Mongo: servicio nativo, se chequea con mongosh (no es contenedor).
+    # Mongo: native service, checked with mongosh (it is not a container).
     if [[ "$svc" == "mongo" ]]; then
       if mongo_ping; then
         stat_str="${C_GREEN}✓ ping ok${N}"
       elif mongo_service_active; then
-        stat_str="${C_YELLOW}⚠ activo, sin responder${N}"
+        stat_str="${C_YELLOW}⚠ active, not answering${N}"
       else
-        stat_str="${C_RED}✗ caído${N}"
+        stat_str="${C_RED}✗ down${N}"
       fi
       printf "  %-16s %-7s %-30s %b\n" "$svc" "$port" "(systemd:${MONGO_SERVICE})" "$stat_str"
       continue
     fi
 
     if [[ -z "$url" ]]; then
-      # Sin HTTP endpoint — verificar por container state
+      # No HTTP endpoint — check by container state
       local container="${COMPOSE_SVC[$svc]}"
       if container_healthy "$container"; then
         stat_str="${C_GREEN}✓ healthy${N}"
       elif container_running "$container"; then
         stat_str="${C_YELLOW}⚠ running${N}"
       else
-        stat_str="${C_RED}✗ caído${N}"
+        stat_str="${C_RED}✗ down${N}"
       fi
       printf "  %-16s %-7s %-30s %b\n" "$svc" "$port" "(container)" "$stat_str"
     else
@@ -758,13 +758,13 @@ show_logs() {
   local target="${1:-}"
 
   if [[ -z "$target" ]]; then
-    info "Mostrando logs de todos los servicios (Ctrl+C para salir)"
+    info "Showing the logs of every service (Ctrl+C to exit)"
     echo ""
     dc logs -f --tail=50
     return
   fi
 
-  # Resolvar alias → servicio compose
+  # Resolve alias → compose service
   local svc
   if [[ -n "${LOG_ALIASES[$target]:-}" ]]; then
     svc="${LOG_ALIASES[$target]}"
@@ -774,51 +774,51 @@ show_logs() {
 
   if [[ "$svc" == "orch" ]]; then
     if [[ -f "$ORCHESTRATOR_LOG" ]]; then
-      info "Mostrando $ORCHESTRATOR_LOG (Ctrl+C para salir)"
+      info "Showing $ORCHESTRATOR_LOG (Ctrl+C to exit)"
       tail -f "$ORCHESTRATOR_LOG"
     else
-      fail "No existe el log del orquestador: $ORCHESTRATOR_LOG"
+      fail "The orchestrator log does not exist: $ORCHESTRATOR_LOG"
       exit 1
     fi
     return
   fi
 
-  # Mongo: servicio nativo. Sus logs van a systemd/journal o al archivo de log.
+  # Mongo: native service. Its logs go to systemd/journal or to the log file.
   if [[ "$svc" == "mongo" ]]; then
-    info "Mostrando logs de MongoDB nativo (Ctrl+C para salir)"
+    info "Showing the native MongoDB logs (Ctrl+C to exit)"
     echo ""
     if systemctl list-unit-files "${MONGO_SERVICE}.service" &>/dev/null; then
       sudo_run journalctl -u "$MONGO_SERVICE" -f -n 50
     elif [[ -f "$MONGO_LOG" ]]; then
       sudo_run tail -f -n 50 "$MONGO_LOG"
     else
-      fail "No encuentro logs de Mongo (ni journal ni ${MONGO_LOG})"
+      fail "No Mongo logs found (neither journal nor ${MONGO_LOG})"
       exit 1
     fi
     return
   fi
 
-  # El gateway está en ops/gateway/docker-compose.yml, con el servicio `kong`.
+  # The gateway is in ops/gateway/docker-compose.yml, with the `kong` service.
   if [[ "$svc" == "gateway" ]]; then
-    info "Mostrando logs del gateway (Kong) (Ctrl+C para salir)"
+    info "Showing the gateway (Kong) logs (Ctrl+C to exit)"
     echo ""
     gateway_logs
     return
   fi
 
   if [[ -z "${COMPOSE_SVC[$svc]:-}" ]]; then
-    fail "Servicio desconocido: $svc"
-    info "Disponibles: ${!COMPOSE_SVC[*]} (aliases: ${!LOG_ALIASES[*]})"
+    fail "Unknown service: $svc"
+    info "Available: ${!COMPOSE_SVC[*]} (aliases: ${!LOG_ALIASES[*]})"
     exit 1
   fi
 
-  info "Mostrando logs de $svc (Ctrl+C para salir)"
+  info "Showing the logs of $svc (Ctrl+C to exit)"
   echo ""
   dc logs -f --tail=50 "$svc"
 }
 
 # ══════════════════════════════════════════════════════════════════════════
-#  CREDENCIALES DE PRUEBA
+#  TEST CREDENTIALS
 # ══════════════════════════════════════════════════════════════════════════
 
 _load_secret() {
@@ -832,24 +832,24 @@ _load_secret() {
 
 show_credentials() {
   local secrets_file="${PROJECT_DIR}/auth-poc/.poc-secrets.env"
-  echo -e "\n  ${C_PINK}>> ${B}CREDENCIALES DE PRUEBA POR ROL${N}"
+  echo -e "\n  ${C_PINK}>> ${B}TEST CREDENTIALS PER ROLE${N}"
 
   if [[ ! -f "$secrets_file" ]]; then
-    echo -e "  ${C_YELLOW}No se encontró ${secrets_file}.${N}"
-    echo -e "  ${C_GRAY}Genera usuarios con: ${C_CYAN}cd auth-poc && python3 bootstrap.py${N}"
+    echo -e "  ${C_YELLOW}${secrets_file} not found.${N}"
+    echo -e "  ${C_GRAY}Generate users with: ${C_CYAN}cd auth-poc && python3 bootstrap.py${N}"
     return 0
   fi
 
   local admin_user admin_email admin_pwd
   local oper_user oper_email oper_pwd
-  local cajero_user cajero_pin cajero_app_pwd
+  local cashier_user cashier_pin cashier_app_pwd
   local client_user client_email client_pwd
   admin_user=$(_load_secret ADMIN_USERNAME); admin_email=$(_load_secret ADMIN_EMAIL); admin_pwd=$(_load_secret ADMIN_PASSWORD)
   oper_user=$(_load_secret OPERADOR_USERNAME); oper_email=$(_load_secret OPERADOR_EMAIL); oper_pwd=$(_load_secret OPERADOR_PASSWORD)
-  cajero_user=$(_load_secret CAJERO_USERNAME); cajero_pin=$(_load_secret CAJERO_PIN); cajero_app_pwd=$(_load_secret CAJERO1_APP_PASSWORD)
+  cashier_user=$(_load_secret CAJERO_USERNAME); cashier_pin=$(_load_secret CAJERO_PIN); cashier_app_pwd=$(_load_secret CAJERO1_APP_PASSWORD)
   client_user=$(_load_secret CLIENTE_USERNAME); client_email=$(_load_secret CLIENTE_EMAIL); client_pwd=$(_load_secret CLIENTE_PASSWORD)
 
-  printf "  ${B}%-9s %-14s %-26s %-44s %s${N}\n" "ROL" "USUARIO" "EMAIL" "CONTRASEÑA / PIN" "ENTRADA"
+  printf "  ${B}%-9s %-14s %-26s %-44s %s${N}\n" "ROLE" "USERNAME" "EMAIL" "PASSWORD / PIN" "ENTRY"
   printf "  ${D}%-9s %-14s %-26s %-44s %s${N}\n" "─────────" "──────────────" "──────────────────────────" "────────────────────────────────────────────" "──────────────────────"
 
   printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
@@ -858,22 +858,22 @@ show_credentials() {
     printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
       "operator" "$oper_user" "${oper_email:-—}" "${oper_pwd:-—}" "http://localhost:${PORTS[admin]}"
   else
-    # Secretos anteriores a que bootstrap.py sembrara el operador: no se
-    # inventa una credencial que no existe, se dice cómo conseguirla.
+    # Secrets from before bootstrap.py seeded the operator: a credential that does
+    # not exist is not made up; it says how to get it.
     printf "  %-9s ${C_GRAY}%-14s${N} ${C_GRAY}%-26s${N} ${C_GRAY}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
-      "operator" "(sin sembrar)" "re-ejecuta el bootstrap" "cd auth-poc && python3 bootstrap.py" "http://localhost:${PORTS[admin]}"
+      "operator" "(not seeded)" "re-run the bootstrap" "cd auth-poc && python3 bootstrap.py" "http://localhost:${PORTS[admin]}"
   fi
   printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}PIN: %-39s${N} ${C_MAGENTA}%-22s${N}\n" \
-    "cashier" "${cajero_user:-—}" "${cajero_user:-—}@glamour.test" "${cajero_pin:-—}" "http://localhost:${PORTS[pos-frontend]}"
+    "cashier" "${cashier_user:-—}" "${cashier_user:-—}@glamour.test" "${cashier_pin:-—}" "http://localhost:${PORTS[pos-frontend]}"
   printf "  %-9s ${C_CYAN}%-14s${N} ${C_CYAN}%-26s${N} ${C_YELLOW}%-44s${N} ${C_MAGENTA}%-22s${N}\n" \
     "client" "${client_user:-—}" "${client_email:-—}" "${client_pwd:-—}" "http://localhost:${PORTS[storefront]}"
 
   echo ""
-  echo -e "  ${D}Notas:${N}"
-  echo -e "  ${C_GRAY}  · admin/operator/client se autentican con OIDC (Authentik).${N}"
-  echo -e "  ${C_GRAY}  · operator entra al MISMO panel que admin, sin los ítems adminOnly:${N}"
-  echo -e "  ${C_GRAY}    vende, anula, abre cualquier turno y ajusta inventario.${N}"
-  echo -e "  ${C_GRAY}  · cashier teclea PIN en el POS; el backend traduce al App Password.${N}"
+  echo -e "  ${D}Notes:${N}"
+  echo -e "  ${C_GRAY}  · admin/operator/client authenticate with OIDC (Authentik).${N}"
+  echo -e "  ${C_GRAY}  · operator enters the SAME panel as admin, without the adminOnly items:${N}"
+  echo -e "  ${C_GRAY}    sells, voids, opens any session and adjusts inventory.${N}"
+  echo -e "  ${C_GRAY}  · cashier types a PIN in the POS; the backend translates it to the App Password.${N}"
   echo -e "  ${C_GRAY}  · Authentik admin: ${C_CYAN}http://localhost:9000/if/admin/${N}"
 }
 
@@ -885,11 +885,11 @@ build_all() {
   show_banner
   local no_cache=""
   [[ "${1:-}" == "--no-cache" ]] && no_cache="--no-cache"
-  step "Reconstruyendo imágenes $([[ -n "$no_cache" ]] && echo 'sin cache' || echo 'con cache')"
+  step "Rebuilding images $([[ -n "$no_cache" ]] && echo 'without cache' || echo 'with cache')"
   if dc build $no_cache 2>&1; then
-    ok "Build completado"
+    ok "Build completed"
   else
-    fail "Build falló"
+    fail "Build failed"
     return 1
   fi
 }
@@ -910,7 +910,7 @@ main() {
       show_banner; stop_all ;;
     restart)
       show_banner
-      step ">>> REINICIANDO STACK <<<"
+      step ">>> RESTARTING STACK <<<"
       stop_all
       sleep 2
       if [[ "${2:-}" == "dev" ]]; then
@@ -931,12 +931,12 @@ main() {
     db|mongo|database)
       show_banner
       if ensure_mongo; then
-        ok "MongoDB nativo listo en localhost:${MONGO_PORT} (replica set ${MONGO_RS})"
+        ok "Native MongoDB ready on localhost:${MONGO_PORT} (replica set ${MONGO_RS})"
       else
         exit 1
       fi ;;
     *)
-      echo "Uso: $0 {start|dev|stop|restart [dev]|status|health|logs [svc]|creds|build [--no-cache]|db}"
+      echo "Usage: $0 {start|dev|stop|restart [dev]|status|health|logs [svc]|creds|build [--no-cache]|db}"
       exit 1 ;;
   esac
 }

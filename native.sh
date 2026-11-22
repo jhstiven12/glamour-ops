@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# GLAMOUR — arranque completo sin Docker (desarrollo).
+# GLAMOUR — full startup without Docker (development).
 #
-#   ./ops/native.sh start | stop | status | logs [servicio]
-#   ./ops/native.sh restart            # todo el stack
-#   ./ops/native.sh restart <servicio> # solo uno: api, pos, storefront, admin…
+#   ./ops/native.sh start | stop | status | logs [service]
+#   ./ops/native.sh restart            # the whole stack
+#   ./ops/native.sh restart <service>  # just one: api, pos, storefront, admin…
 #   ./ops/native.sh help
 #
-# Recarga automática: los frontends (Next/Vite) recargan solos; api y pos
-# recompilan y se reinician solos al guardar cambios en glamour-go (*.go,
-# go.mod, .env). Si no compila, sigue la versión anterior y el error queda en
-# `logs <servicio>`. GO_RECARGA=0 vuelve al `go run` sin vigilancia.
+# Automatic reload: the frontends (Next/Vite) reload by themselves; api and pos
+# rebuild and restart by themselves when changes are saved in glamour-go (*.go,
+# go.mod, .env). If it does not compile, the previous version keeps running and the
+# error is in `logs <service>`. GO_RECARGA=0 goes back to `go run` without watching.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,11 +19,11 @@ PID_DIR="${NATIVE_RUNTIME_DIR:-${PROJECT_DIR}/logs/native}"
 LOG_DIR="${PID_DIR}"
 ENV_FILE="${GO_DIR}/.env"
 MONGO_SERVICE="${MONGO_SERVICE:-mongod}"
-# Authentik (IdP OIDC) no tiene instalación nativa razonable: corre con el
-# compose de auth-poc/ (postgres + redis + server + worker). AUTHENTIK=0 lo salta.
+# Authentik (OIDC IdP) has no reasonable native install: it runs with the
+# auth-poc/ compose (postgres + redis + server + worker). AUTHENTIK=0 skips it.
 AUTHENTIK="${AUTHENTIK:-1}"
 AUTHENTIK_DIR="${PROJECT_DIR}/auth-poc"
-AUTHENTIK_URL_SALUD="http://127.0.0.1:9000/-/health/ready/"
+AUTHENTIK_HEALTH_URL="http://127.0.0.1:9000/-/health/ready/"
 
 mkdir -p "$PID_DIR"
 
@@ -35,16 +35,16 @@ sudo_run() {
 }
 
 require_cmd() {
-  command -v "$1" >/dev/null 2>&1 || { fail "Comando requerido no encontrado: $1"; return 1; }
+  command -v "$1" >/dev/null 2>&1 || { fail "Required command not found: $1"; return 1; }
 }
 
 pid_file() { printf '%s/%s.pid' "$PID_DIR" "$1"; }
 log_file() { printf '%s/%s.log' "$LOG_DIR" "$1"; }
 
-# Instante de arranque del proceso (campo 22 de /proc/<pid>/stat). Junto con el
-# pid identifica al proceso: tras un reinicio del equipo el pid puede
-# pertenecer a otro programa y no debe tomarse como servicio activo.
-inicio_proceso() {
+# Process start time (field 22 of /proc/<pid>/stat). Together with the
+# pid it identifies the process: after a machine reboot the pid may
+# belong to another program and must not be taken as a running service.
+process_start_time() {
   local stat
   stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
   stat=${stat##*) }
@@ -52,12 +52,12 @@ inicio_proceso() {
   printf '%s' "${20:-}"
 }
 
-leer_pid() {
-  local pid inicio
+read_pid() {
+  local pid start_time
   [[ -f "$(pid_file "$1")" ]] || return 1
-  read -r pid inicio <"$(pid_file "$1")" 2>/dev/null || true
+  read -r pid start_time <"$(pid_file "$1")" 2>/dev/null || true
   [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-  if [[ -n "${inicio:-}" && -r "/proc/$pid/stat" && "$(inicio_proceso "$pid")" != "$inicio" ]]; then
+  if [[ -n "${start_time:-}" && -r "/proc/$pid/stat" && "$(process_start_time "$pid")" != "$start_time" ]]; then
     return 1
   fi
   printf '%s' "$pid"
@@ -65,31 +65,31 @@ leer_pid() {
 
 running() {
   local pid
-  pid=$(leer_pid "$1") && kill -0 "$pid" 2>/dev/null
+  pid=$(read_pid "$1") && kill -0 "$pid" 2>/dev/null
 }
 
-# Evita que los logs crezcan sin límite entre arranques: al superar
-# NATIVE_LOG_MAX_MB se conserva una copia (.1) y se empieza uno nuevo.
-rotar_log() {
-  local archivo limite
-  archivo=$(log_file "$1")
-  limite=$(( ${NATIVE_LOG_MAX_MB:-20} * 1024 * 1024 ))
-  [[ -f "$archivo" ]] || return 0
-  (( $(stat -c %s "$archivo" 2>/dev/null || echo 0) > limite )) && mv -f "$archivo" "$archivo.1"
+# Keeps the logs from growing without limit between starts: once over
+# NATIVE_LOG_MAX_MB a copy (.1) is kept and a new one is started.
+rotate_log() {
+  local file limit
+  file=$(log_file "$1")
+  limit=$(( ${NATIVE_LOG_MAX_MB:-20} * 1024 * 1024 ))
+  [[ -f "$file" ]] || return 0
+  (( $(stat -c %s "$file" 2>/dev/null || echo 0) > limit )) && mv -f "$file" "$file.1"
   return 0
 }
 
 launch() {
-  local name=$1 directorio=$2; shift 2
-  if running "$name"; then log "$name ya está activo"; return 0; fi
-  log "iniciando $name"
-  rotar_log "$name"
-  (cd "$directorio" && exec setsid bash -c 'exec "$@"' bash "$@") >>"$(log_file "$name")" 2>&1 &
+  local name=$1 dir=$2; shift 2
+  if running "$name"; then log "$name is already running"; return 0; fi
+  log "starting $name"
+  rotate_log "$name"
+  (cd "$dir" && exec setsid bash -c 'exec "$@"' bash "$@") >>"$(log_file "$name")" 2>&1 &
   local pid=$!
-  printf '%s %s\n' "$pid" "$(inicio_proceso "$pid")" >"$(pid_file "$name")"
+  printf '%s %s\n' "$pid" "$(process_start_time "$pid")" >"$(pid_file "$name")"
   sleep 1
   if ! running "$name"; then
-    fail "$name terminó; revisa $(log_file "$name")"
+    fail "$name exited; check $(log_file "$name")"
     return 1
   fi
 }
@@ -97,8 +97,8 @@ launch() {
 stop_one() {
   local name=$1 pid
   if ! running "$name"; then rm -f "$(pid_file "$name")"; return 0; fi
-  pid=$(leer_pid "$name")
-  log "deteniendo $name (pid $pid)"
+  pid=$(read_pid "$name")
+  log "stopping $name (pid $pid)"
   kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
   for _ in {1..20}; do running "$name" || break; sleep .25; done
   if running "$name"; then kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid" 2>/dev/null || true; fi
@@ -106,46 +106,46 @@ stop_one() {
 }
 
 native_env() {
-  local archivo clave valor
+  local file key value
   if [[ -f "$ENV_FILE" ]]; then
-    archivo=$(mktemp "$PID_DIR/env.XXXXXX") || return 1
-    if ! python3 - "$ENV_FILE" >"$archivo" <<'PYENV'
+    file=$(mktemp "$PID_DIR/env.XXXXXX") || return 1
+    if ! python3 - "$ENV_FILE" >"$file" <<'PYENV'
 import re
 import shlex
 import sys
 from pathlib import Path
 
-for numero, linea in enumerate(Path(sys.argv[1]).read_text().splitlines(), 1):
-    linea = linea.strip()
-    if not linea or linea.startswith('#'):
+for number, line in enumerate(Path(sys.argv[1]).read_text().splitlines(), 1):
+    line = line.strip()
+    if not line or line.startswith('#'):
         continue
-    if linea.startswith('export '):
-        linea = linea[7:].lstrip()
-    clave, separador, valor = linea.partition('=')
-    clave = clave.strip()
-    if not separador or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', clave):
-        sys.exit(f'.env inválido en la línea {numero}')
-    valor = valor.strip()
-    if valor.startswith(('"', "'")):
+    if line.startswith('export '):
+        line = line[7:].lstrip()
+    key, separator, value = line.partition('=')
+    key = key.strip()
+    if not separator or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key):
+        sys.exit(f'invalid .env at line {number}')
+    value = value.strip()
+    if value.startswith(('"', "'")):
         try:
-            partes = shlex.split(valor, comments=True)
+            parts = shlex.split(value, comments=True)
         except ValueError:
-            sys.exit(f'.env inválido en la línea {numero}')
-        if len(partes) != 1:
-            sys.exit(f'.env inválido en la línea {numero}')
-        valor = partes[0]
+            sys.exit(f'invalid .env at line {number}')
+        if len(parts) != 1:
+            sys.exit(f'invalid .env at line {number}')
+        value = parts[0]
     else:
-        valor = re.split(r'\s+#', valor, maxsplit=1)[0].rstrip()
-    sys.stdout.buffer.write(clave.encode() + b'\0' + valor.encode() + b'\0')
+        value = re.split(r'\s+#', value, maxsplit=1)[0].rstrip()
+    sys.stdout.buffer.write(key.encode() + b'\0' + value.encode() + b'\0')
 PYENV
     then
-      rm -f "$archivo"
+      rm -f "$file"
       return 1
     fi
-    while IFS= read -r -d '' clave && IFS= read -r -d '' valor; do
-      export "$clave=$valor"
-    done <"$archivo"
-    rm -f "$archivo"
+    while IFS= read -r -d '' key && IFS= read -r -d '' value; do
+      export "$key=$value"
+    done <"$file"
+    rm -f "$file"
   fi
   export MONGODB_URI="${MONGODB_URI:-mongodb://127.0.0.1:27017/glamour?replicaSet=rs0}"
   export REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379}"
@@ -155,24 +155,24 @@ PYENV
   export SMTP_PORT="${SMTP_PORT:-1025}"
 }
 
-cliente_redis() {
+redis_client() {
   if command -v redis-cli >/dev/null 2>&1; then
     redis-cli "$@"
   elif command -v valkey-cli >/dev/null 2>&1; then
     valkey-cli "$@"
   else
-    fail "Falta Redis/Valkey. En Fedora instala: sudo dnf install valkey"
+    fail "Redis/Valkey is missing. On Fedora install it with: sudo dnf install valkey"
     return 1
   fi
 }
 
-servidor_redis() {
+redis_server() {
   if command -v redis-server >/dev/null 2>&1; then
     redis-server "$@"
   elif command -v valkey-server >/dev/null 2>&1; then
     valkey-server "$@"
   else
-    fail "Falta el servidor Redis/Valkey. En Fedora instala: sudo dnf install valkey"
+    fail "The Redis/Valkey server is missing. On Fedora install it with: sudo dnf install valkey"
     return 1
   fi
 }
@@ -181,29 +181,29 @@ prepare_infra() {
   require_cmd systemctl || return 1
   require_cmd mongosh || return 1
   if ! systemctl is-active --quiet "$MONGO_SERVICE" || ! mongosh --quiet --port 27017 --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
-    log "preparando MongoDB nativo"
+    log "preparing native MongoDB"
     "$SCRIPT_DIR/start.sh" db || return 1
   fi
 
-  if ! cliente_redis -u "$REDIS_URL" ping >/dev/null 2>&1; then
+  if ! redis_client -u "$REDIS_URL" ping >/dev/null 2>&1; then
     if [[ "$REDIS_URL" != "redis://127.0.0.1:6379" && "$REDIS_URL" != "redis://localhost:6379" ]]; then
-      fail "Redis configurado no responde"; return 1
+      fail "The configured Redis does not answer"; return 1
     fi
-    log "iniciando Redis nativo"
+    log "starting native Redis"
     mkdir -p "$PID_DIR/redis"
-    servidor_redis --daemonize yes --bind 127.0.0.1 --port 6379 --dir "$PID_DIR/redis" --logfile "$LOG_DIR/redis.log" || return 1
+    redis_server --daemonize yes --bind 127.0.0.1 --port 6379 --dir "$PID_DIR/redis" --logfile "$LOG_DIR/redis.log" || return 1
   fi
-  cliente_redis -u "$REDIS_URL" ping >/dev/null 2>&1 || { fail "Redis no responde"; return 1; }
+  redis_client -u "$REDIS_URL" ping >/dev/null 2>&1 || { fail "Redis does not answer"; return 1; }
 
   if [[ -n "$MEILI_HOST" ]] && ! curl -fsS --max-time 3 "$MEILI_HOST/health" >/dev/null 2>&1; then
     if [[ "$MEILI_HOST" != "http://127.0.0.1:7700" && "$MEILI_HOST" != "http://localhost:7700" ]]; then
-      fail "Meilisearch configurado no responde"; return 1
+      fail "The configured Meilisearch does not answer"; return 1
     fi
     require_cmd meilisearch || return 1
     mkdir -p "$PID_DIR/meilisearch"
     MEILI_ENV="${MEILI_ENV:-development}" MEILI_MASTER_KEY="${MEILI_API_KEY:-}" \
       launch meilisearch "$PID_DIR/meilisearch" meilisearch --http-addr 127.0.0.1:7700 || return 1
-    esperar_http meilisearch "$MEILI_HOST/health" || return 1
+    wait_http meilisearch "$MEILI_HOST/health" || return 1
   fi
 }
 
@@ -211,345 +211,345 @@ authentik_compose() {
   docker compose --project-directory "$AUTHENTIK_DIR" -f "$AUTHENTIK_DIR/docker-compose.yml" "$@"
 }
 
-preparar_authentik() {
-  [[ "$AUTHENTIK" == "1" ]] || { log "Authentik omitido (AUTHENTIK=0)"; return 0; }
-  if curl -fsS --max-time 3 "$AUTHENTIK_URL_SALUD" >/dev/null 2>&1; then return 0; fi
-  require_cmd docker || { fail "Authentik necesita Docker (o AUTHENTIK=0 para omitirlo)"; return 1; }
-  [[ -f "$AUTHENTIK_DIR/.env" ]] || { fail "Falta $AUTHENTIK_DIR/.env (copia .env.example y genera PG_PASS y AUTHENTIK_SECRET_KEY)"; return 1; }
-  log "iniciando Authentik (docker compose en auth-poc)"
-  authentik_compose up -d >>"$(log_file authentik)" 2>&1 || { fail "docker compose de Authentik falló; revisa $(log_file authentik)"; return 1; }
-  # El primer arranque migra la base y tarda bastante más que el resto.
-  local limite=$((SECONDS + ${AUTHENTIK_TIMEOUT:-240}))
-  while (( SECONDS < limite )); do
-    curl -fsS --max-time 3 "$AUTHENTIK_URL_SALUD" >/dev/null 2>&1 && { log "Authentik listo en :9000"; return 0; }
+prepare_authentik() {
+  [[ "$AUTHENTIK" == "1" ]] || { log "Authentik skipped (AUTHENTIK=0)"; return 0; }
+  if curl -fsS --max-time 3 "$AUTHENTIK_HEALTH_URL" >/dev/null 2>&1; then return 0; fi
+  require_cmd docker || { fail "Authentik needs Docker (or AUTHENTIK=0 to skip it)"; return 1; }
+  [[ -f "$AUTHENTIK_DIR/.env" ]] || { fail "$AUTHENTIK_DIR/.env is missing (copy .env.example and generate PG_PASS and AUTHENTIK_SECRET_KEY)"; return 1; }
+  log "starting Authentik (docker compose in auth-poc)"
+  authentik_compose up -d >>"$(log_file authentik)" 2>&1 || { fail "Authentik docker compose failed; check $(log_file authentik)"; return 1; }
+  # The first start migrates the database and takes much longer than the rest.
+  local limit=$((SECONDS + ${AUTHENTIK_TIMEOUT:-240}))
+  while (( SECONDS < limit )); do
+    curl -fsS --max-time 3 "$AUTHENTIK_HEALTH_URL" >/dev/null 2>&1 && { log "Authentik ready on :9000"; return 0; }
     sleep 2
   done
-  fail "Authentik no respondió a tiempo; revisa: docker logs authpoc-server"
+  fail "Authentik did not answer in time; check: docker logs authpoc-server"
   return 1
 }
 
-declare -A PUERTOS=([api]=6010 [pos]=6001 [wompi-mock]=3101 [mercadopago-mock]=3102 [storefront]=3000 [admin]=3001 [pos-frontend]=3002 [meilisearch]=7700)
-declare -A SALUD=([api]=/health [pos]=/health [wompi-mock]=/health [mercadopago-mock]=/health [meilisearch]=/health [storefront]=/ [admin]=/ [pos-frontend]=/)
+declare -A PORTS=([api]=6010 [pos]=6001 [wompi-mock]=3101 [mercadopago-mock]=3102 [storefront]=3000 [admin]=3001 [pos-frontend]=3002 [meilisearch]=7700)
+declare -A HEALTH_PATHS=([api]=/health [pos]=/health [wompi-mock]=/health [mercadopago-mock]=/health [meilisearch]=/health [storefront]=/ [admin]=/ [pos-frontend]=/)
 
-puerto_libre() {
+port_free() {
   [[ -z "$(ss -H -ltn "sport = :$1")" ]]
 }
 
-verificar_puertos() {
-  local nombre puerto
-  for nombre in "${SERVICIOS[@]}"; do
-    puerto=${PUERTOS[$nombre]}
-    if ! running "$nombre" && ! puerto_libre "$puerto"; then
-      fail "Puerto $puerto de $nombre ocupado por otro proceso. Si está activo el stack Docker, detenlo con ops/start.sh stop antes de iniciar el nativo."
+check_ports() {
+  local name port
+  for name in "${SERVICES[@]}"; do
+    port=${PORTS[$name]}
+    if ! running "$name" && ! port_free "$port"; then
+      fail "Port $port of $name is taken by another process. If the Docker stack is running, stop it with ops/start.sh stop before starting the native one."
       return 1
     fi
   done
 }
 
-esperar_http() {
-  local nombre=$1 url=$2 limite=$((SECONDS + ${NATIVE_START_TIMEOUT:-120}))
-  while (( SECONDS < limite )); do
-    if ! running "$nombre"; then
-      fail "$nombre terminó; revisa $(log_file "$nombre")"; return 1
+wait_http() {
+  local name=$1 url=$2 limit=$((SECONDS + ${NATIVE_START_TIMEOUT:-120}))
+  while (( SECONDS < limit )); do
+    if ! running "$name"; then
+      fail "$name exited; check $(log_file "$name")"; return 1
     fi
     if curl -fsS --connect-timeout 2 --max-time 3 "$url" >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
-  fail "$nombre no respondió a tiempo; revisa $(log_file "$nombre")"
+  fail "$name did not answer in time; check $(log_file "$name")"
   return 1
 }
 
-# ── Recarga en caliente del backend Go ──────────────────────────────────────
-# `go run` no vigila cambios: cada edición en glamour-go obligaba a reiniciar.
-# Ahora api y pos corren bajo vigilar_go: compila un binario, lo ejecuta y cada
-# ${GO_RECARGA_INTERVALO}s busca cambios en *.go, go.mod, go.sum y .env. Si hay
-# cambios, recompila y reemplaza el proceso; si la compilación falla, sigue
-# corriendo la versión anterior y el error queda en el log del servicio.
-# Sin dependencias (ni air ni entr): find + go build. GO_RECARGA=0 lo apaga.
+# ── Hot reload of the Go backend ───────────────────────────────────────────
+# `go run` does not watch for changes: every edit in glamour-go forced a restart.
+# Now api and pos run under watch_go: it builds a binary, runs it and every
+# ${GO_RECARGA_INTERVALO}s looks for changes in *.go, go.mod, go.sum and .env. If there
+# are changes, it rebuilds and replaces the process; if the build fails, the
+# previous version keeps running and the error is in the service log.
+# No dependencies (neither air nor entr): find + go build. GO_RECARGA=0 turns it off.
 GO_RECARGA="${GO_RECARGA:-1}"
 GO_RECARGA_INTERVALO="${GO_RECARGA_INTERVALO:-1.5}"
 GO_RECARGA_ESPERA="${GO_RECARGA_ESPERA:-0.5}"
 
-# Huella del código: rutas + fecha de modificación. A diferencia de
-# `find -newer`, detecta también archivos borrados o renombrados.
-huella_go() {
+# Code fingerprint: paths + modification time. Unlike
+# `find -newer`, it also detects deleted or renamed files.
+go_fingerprint() {
   find "$GO_DIR" \( -path "$GO_DIR/vendor" -o -path "$GO_DIR/.git" \) -prune -o \
       \( -name '*.go' -o -name go.mod -o -name go.sum -o -name .env \) -printf '%p %T@\n' 2>/dev/null |
     sort | md5sum | cut -d' ' -f1
 }
 
-# Espera a que la huella deje de cambiar (guardados en ráfaga, formateadores,
-# git checkout) para no compilar un árbol a medio escribir. Imprime la huella.
-huella_estable() {
-  local previa actual
-  actual=$(huella_go)
+# Waits for the fingerprint to stop changing (burst saves, formatters,
+# git checkout) so a half-written tree is not built. Prints the fingerprint.
+stable_fingerprint() {
+  local previous current
+  current=$(go_fingerprint)
   for _ in {1..20}; do
-    previa=$actual
+    previous=$current
     sleep "$GO_RECARGA_ESPERA"
-    actual=$(huella_go)
-    [[ "$actual" == "$previa" ]] && break
+    current=$(go_fingerprint)
+    [[ "$current" == "$previous" ]] && break
   done
-  printf '%s' "$actual"
+  printf '%s' "$current"
 }
 
-# vigilar_go <nombre> <paquete> [VAR=valor…]  — corre en primer plano: es el
-# proceso que launch() registra, así que stop_one lo detiene con su hijo.
-vigilar_go() {
-  local nombre=$1 paquete=$2; shift 2
-  local extra=("$@") bin="$PID_DIR/bin/$nombre" huella="" hijo="" puerto="" var inicio
-  for var in "${extra[@]}"; do [[ "$var" == PORT=* ]] && puerto=${var#PORT=}; done
+# watch_go <name> <package> [VAR=value…]  — runs in the foreground: it is the
+# process that launch() records, so stop_one stops it together with its child.
+watch_go() {
+  local name=$1 package=$2; shift 2
+  local extra=("$@") bin="$PID_DIR/bin/$name" fingerprint="" child="" port="" var start_time
+  for var in "${extra[@]}"; do [[ "$var" == PORT=* ]] && port=${var#PORT=}; done
   mkdir -p "$PID_DIR/bin"
-  compilar() {
-    inicio=$SECONDS
-    (cd "$GO_DIR" && go build -o "$bin.nuevo" "$paquete") && mv -f "$bin.nuevo" "$bin"
+  build_binary() {
+    start_time=$SECONDS
+    (cd "$GO_DIR" && go build -o "$bin.nuevo" "$package") && mv -f "$bin.nuevo" "$bin"
   }
-  confirmar_salud() {
-    [[ -n "$puerto" ]] || return 0
-    local limite=$((SECONDS + 30))
-    while (( SECONDS < limite )); do
-      kill -0 "$hijo" 2>/dev/null || { fail "[$nombre] terminó justo después de recargar"; return 1; }
-      curl -fsS --connect-timeout 1 --max-time 2 "http://127.0.0.1:$puerto/health" >/dev/null 2>&1 && return 0
+  confirm_health() {
+    [[ -n "$port" ]] || return 0
+    local limit=$((SECONDS + 30))
+    while (( SECONDS < limit )); do
+      kill -0 "$child" 2>/dev/null || { fail "[$name] exited right after reloading"; return 1; }
+      curl -fsS --connect-timeout 1 --max-time 2 "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return 0
       sleep .5
     done
-    fail "[$nombre] recargado pero /health no responde"
+    fail "[$name] reloaded but /health does not answer"
     return 1
   }
-  arrancar() {
-    native_env || { log "[$nombre] .env inválido; se mantiene el entorno anterior"; }
+  start_child() {
+    native_env || { log "[$name] invalid .env; the previous environment is kept"; }
     (cd "$GO_DIR" && exec env "${extra[@]}" "$bin") &
-    hijo=$!
+    child=$!
   }
-  detener_hijo() {
-    [[ -z "$hijo" ]] && return 0
-    kill "$hijo" 2>/dev/null
-    for _ in {1..40}; do kill -0 "$hijo" 2>/dev/null || break; sleep .25; done
-    kill -9 "$hijo" 2>/dev/null
-    wait "$hijo" 2>/dev/null
-    hijo=""
+  stop_child() {
+    [[ -z "$child" ]] && return 0
+    kill "$child" 2>/dev/null
+    for _ in {1..40}; do kill -0 "$child" 2>/dev/null || break; sleep .25; done
+    kill -9 "$child" 2>/dev/null
+    wait "$child" 2>/dev/null
+    child=""
   }
-  trap 'detener_hijo; exit 0' TERM INT
-  huella=$(huella_go)
-  log "[$nombre] compilando $paquete"
-  compilar || { fail "[$nombre] no compila; revisa este log"; exit 1; }
-  arrancar
+  trap 'stop_child; exit 0' TERM INT
+  fingerprint=$(go_fingerprint)
+  log "[$name] building $package"
+  build_binary || { fail "[$name] does not compile; check this log"; exit 1; }
+  start_child
   while true; do
     sleep "$GO_RECARGA_INTERVALO"
-    if ! kill -0 "$hijo" 2>/dev/null; then
-      # Se cayó solo (panic, puerto ocupado…): espera un cambio para reintentar.
-      wait "$hijo" 2>/dev/null
-      log "[$nombre] el proceso terminó; se reintenta al detectar un cambio"
-      until [[ "$(huella_go)" != "$huella" ]]; do sleep "$GO_RECARGA_INTERVALO"; done
+    if ! kill -0 "$child" 2>/dev/null; then
+      # It went down by itself (panic, port taken…): wait for a change to retry.
+      wait "$child" 2>/dev/null
+      log "[$name] the process exited; it is retried when a change is detected"
+      until [[ "$(go_fingerprint)" != "$fingerprint" ]]; do sleep "$GO_RECARGA_INTERVALO"; done
     fi
-    local actual
-    actual=$(huella_go)
-    [[ "$actual" == "$huella" ]] && kill -0 "$hijo" 2>/dev/null && continue
-    huella=$(huella_estable)
-    log "[$nombre] cambio detectado: recompilando"
-    if compilar; then
-      detener_hijo
-      arrancar
-      confirmar_salud && log "[$nombre] recargado ($((SECONDS - inicio))s)"
+    local current
+    current=$(go_fingerprint)
+    [[ "$current" == "$fingerprint" ]] && kill -0 "$child" 2>/dev/null && continue
+    fingerprint=$(stable_fingerprint)
+    log "[$name] change detected: rebuilding"
+    if build_binary; then
+      stop_child
+      start_child
+      confirm_health && log "[$name] reloaded ($((SECONDS - start_time))s)"
     else
-      fail "[$nombre] la compilación falló: sigue corriendo la versión anterior"
+      fail "[$name] the build failed: the previous version keeps running"
     fi
   done
 }
 
-# Instala dependencias npm si faltan o si el lockfile cambió desde la última
-# instalación (git pull con paquetes nuevos). Así `npm run dev` no falla con
-# «command not found» ni con módulos desactualizados.
-asegurar_npm() {
-  local directorio=$1 marca
-  [[ -f "$directorio/package.json" ]] || { fail "No existe $directorio/package.json"; return 1; }
-  marca="$directorio/node_modules/.package-lock.json"
-  if [[ -d "$directorio/node_modules" ]] && [[ ! -f "$marca" || ! "$directorio/package-lock.json" -nt "$marca" ]]; then
+# Installs npm dependencies if they are missing or if the lockfile changed since the last
+# install (git pull with new packages). That way `npm run dev` does not fail with
+# «command not found» nor with outdated modules.
+ensure_npm() {
+  local dir=$1 marker
+  [[ -f "$dir/package.json" ]] || { fail "$dir/package.json does not exist"; return 1; }
+  marker="$dir/node_modules/.package-lock.json"
+  if [[ -d "$dir/node_modules" ]] && [[ ! -f "$marker" || ! "$dir/package-lock.json" -nt "$marker" ]]; then
     return 0
   fi
-  [[ "${NATIVE_NPM_INSTALL:-1}" == "1" ]] || { fail "Dependencias npm desactualizadas en $directorio (NATIVE_NPM_INSTALL=0)"; return 1; }
-  log "instalando dependencias npm en ${directorio##*/}"
-  if [[ -f "$directorio/package-lock.json" ]]; then
-    # --legacy-peer-deps: con React 19 varios paquetes declaran peers de React
-    # 18 y sin la bandera npm aborta con ERESOLVE (el frontend no arrancaba).
-    (cd "$directorio" && npm ci --legacy-peer-deps --no-audit --no-fund) >>"$(log_file npm)" 2>&1
+  [[ "${NATIVE_NPM_INSTALL:-1}" == "1" ]] || { fail "Outdated npm dependencies in $dir (NATIVE_NPM_INSTALL=0)"; return 1; }
+  log "installing npm dependencies in ${dir##*/}"
+  if [[ -f "$dir/package-lock.json" ]]; then
+    # --legacy-peer-deps: with React 19 several packages declare React 18
+    # peers and without the flag npm aborts with ERESOLVE (the frontend did not start).
+    (cd "$dir" && npm ci --legacy-peer-deps --no-audit --no-fund) >>"$(log_file npm)" 2>&1
   else
-    (cd "$directorio" && npm install --legacy-peer-deps --no-audit --no-fund) >>"$(log_file npm)" 2>&1
-  fi || { fail "npm no pudo instalar dependencias en $directorio; revisa $(log_file npm)"; return 1; }
+    (cd "$dir" && npm install --legacy-peer-deps --no-audit --no-fund) >>"$(log_file npm)" 2>&1
+  fi || { fail "npm could not install dependencies in $dir; check $(log_file npm)"; return 1; }
 }
 
-verificar_proyecto() {
-  [[ -f "$GO_DIR/go.mod" ]] || { fail "No se encontró glamour-go en $GO_DIR"; return 1; }
+check_project() {
+  [[ -f "$GO_DIR/go.mod" ]] || { fail "glamour-go not found in $GO_DIR"; return 1; }
 }
 
-sincronizar_catalogo() {
+sync_catalog() {
   [[ -z "${MEILI_HOST:-}" ]] && return 0
-  log "sincronizando catálogo de búsqueda desde MongoDB"
+  log "syncing the search catalog from MongoDB"
   if ! (cd "$GO_DIR" && go run ./cmd/reindex) >>"$(log_file reindex)" 2>&1; then
-    fail "No se pudo preparar el catálogo; revisa $(log_file reindex)"
+    fail "Could not prepare the catalog; check $(log_file reindex)"
     return 1
   fi
 }
 
 start_all() {
-  local comando
-  for comando in go npm curl setsid ss python3; do require_cmd "$comando" || return 1; done
-  verificar_proyecto || return 1
-  verificar_puertos || return 1
+  local cmd
+  for cmd in go npm curl setsid ss python3; do require_cmd "$cmd" || return 1; done
+  check_project || return 1
+  check_ports || return 1
   native_env || return 1
   prepare_infra || return 1
-  preparar_authentik || return 1
-  sincronizar_catalogo || return 1
+  prepare_authentik || return 1
+  sync_catalog || return 1
 
-  local servicio
-  local inicio=$SECONDS
-  for servicio in "${SERVICIOS[@]}"; do
-    if ! lanzar_servicio "$servicio"; then
-      fail "arranque incompleto en $servicio; detén lo iniciado con: $0 stop"
+  local service
+  local start_time=$SECONDS
+  for service in "${SERVICES[@]}"; do
+    if ! launch_service "$service"; then
+      fail "incomplete startup at $service; stop what was started with: $0 stop"
       return 1
     fi
   done
 
-  log "stack nativo listo en $((SECONDS - inicio))s: tienda :3000, admin :3001, POS :3002, API :6010, POS API :6001, mocks Wompi :3101 / MP :3102, Authentik :9000"
-  [[ "$GO_RECARGA" == "1" ]] && log "api y pos se recargan solos al guardar cambios en glamour-go (GO_RECARGA=0 lo apaga)"
+  log "native stack ready in $((SECONDS - start_time))s: store :3000, admin :3001, POS :3002, API :6010, POS API :6001, mocks Wompi :3101 / MP :3102, Authentik :9000"
+  [[ "$GO_RECARGA" == "1" ]] && log "api and pos reload by themselves when changes are saved in glamour-go (GO_RECARGA=0 turns it off)"
   return 0
 }
 
-# Orden de arranque (la API necesita los mocks; los frontends, la API).
-SERVICIOS=(wompi-mock mercadopago-mock api pos storefront admin pos-frontend)
+# Startup order (the API needs the mocks; the frontends, the API).
+SERVICES=(wompi-mock mercadopago-mock api pos storefront admin pos-frontend)
 
 API_ENV=(PORT=6010 MERCADOPAGO_ACCESS_TOKEN=TEST-mock-mercadopago MERCADOPAGO_SANDBOX=true MERCADOPAGO_API_BASE_URL=http://127.0.0.1:3102 MERCADOPAGO_WEBHOOK_URL=http://127.0.0.1:6010/api/v1/payments/mercadopago MERCADOPAGO_WEBHOOK_SECRET=mock-mercadopago-webhook-local)
 POS_ENV=(PORT=6001 POS_PORT=6001)
 
-# lanzar_servicio <nombre>: arranca uno y espera a que responda.
-lanzar_servicio() {
+# launch_service <name>: starts one and waits for it to answer.
+launch_service() {
   case "$1" in
     wompi-mock)
-      # Sin WOMPI_MOCK_WEBHOOK_URL el mock aprueba el pago pero nunca avisa a
-      # la API, y el pedido se queda «en verificación» (en Docker ya se pasaba).
+      # Without WOMPI_MOCK_WEBHOOK_URL the mock approves the payment but never notifies
+      # the API, and the order stays in the "verifying" status (in Docker it was already passed).
       launch wompi-mock "$GO_DIR" env WOMPI_MOCK_WEBHOOK_URL=http://127.0.0.1:6010/api/v1/payments/webhook go run ./cmd/wompi-mock || return 1
-      esperar_http wompi-mock http://127.0.0.1:3101/health ;;
+      wait_http wompi-mock http://127.0.0.1:3101/health ;;
     mercadopago-mock)
       launch mercadopago-mock "$GO_DIR" env "${API_ENV[@]}" go run ./cmd/mercadopago-mock || return 1
-      esperar_http mercadopago-mock http://127.0.0.1:3102/health ;;
+      wait_http mercadopago-mock http://127.0.0.1:3102/health ;;
     api|pos)
-      local paquete=./cmd/$1 puerto=6010 vars=("${API_ENV[@]}")
-      [[ "$1" == "pos" ]] && { puerto=6001; vars=("${POS_ENV[@]}"); }
+      local package=./cmd/$1 port=6010 vars=("${API_ENV[@]}")
+      [[ "$1" == "pos" ]] && { port=6001; vars=("${POS_ENV[@]}"); }
       if [[ "$GO_RECARGA" == "1" ]]; then
-        launch "$1" "$GO_DIR" bash "$SCRIPT_DIR/native.sh" __vigilar-go "$1" "$paquete" "${vars[@]}" || return 1
+        launch "$1" "$GO_DIR" bash "$SCRIPT_DIR/native.sh" __watch-go "$1" "$package" "${vars[@]}" || return 1
       else
-        launch "$1" "$GO_DIR" env "${vars[@]}" go run "$paquete" || return 1
+        launch "$1" "$GO_DIR" env "${vars[@]}" go run "$package" || return 1
       fi
-      esperar_http "$1" "http://127.0.0.1:$puerto/health" ;;
+      wait_http "$1" "http://127.0.0.1:$port/health" ;;
     storefront)
-      running storefront || asegurar_npm "$PROJECT_DIR/storefront-next" || return 1
+      running storefront || ensure_npm "$PROJECT_DIR/storefront-next" || return 1
       launch storefront "$PROJECT_DIR/storefront-next" env API_URL=http://127.0.0.1:6010/api/v1 NEXT_PUBLIC_API_URL=http://localhost:6010/api/v1 IMAGE_HOST=http://127.0.0.1:6010 NEXT_PUBLIC_IMAGE_HOST=http://localhost:6010 npm run dev -- --hostname 0.0.0.0 --port 3000 || return 1
-      esperar_http storefront http://127.0.0.1:3000 ;;
+      wait_http storefront http://127.0.0.1:3000 ;;
     admin)
-      running admin || asegurar_npm "$PROJECT_DIR/admin-panel" || return 1
+      running admin || ensure_npm "$PROJECT_DIR/admin-panel" || return 1
       launch admin "$PROJECT_DIR/admin-panel" env GLAMOUR_NATIVE=1 npm run dev -- --host 0.0.0.0 --port 3001 --strictPort || return 1
-      esperar_http admin http://127.0.0.1:3001 ;;
+      wait_http admin http://127.0.0.1:3001 ;;
     pos-frontend)
-      running pos-frontend || asegurar_npm "$PROJECT_DIR/pos-frontend" || return 1
+      running pos-frontend || ensure_npm "$PROJECT_DIR/pos-frontend" || return 1
       launch pos-frontend "$PROJECT_DIR/pos-frontend" env GLAMOUR_NATIVE=1 npm run dev -- --host 0.0.0.0 --port 3002 --strictPort || return 1
-      esperar_http pos-frontend http://127.0.0.1:3002 ;;
-    *) fail "Servicio desconocido: $1 (válidos: ${SERVICIOS[*]})"; return 2 ;;
+      wait_http pos-frontend http://127.0.0.1:3002 ;;
+    *) fail "Unknown service: $1 (valid: ${SERVICES[*]})"; return 2 ;;
   esac
 }
 
-# restart <servicio>: reinicia solo ese, sin tocar el resto del stack.
-servicio_valido() {
-  local servicio
-  for servicio in "${SERVICIOS[@]}" meilisearch; do [[ "$servicio" == "$1" ]] && return 0; done
-  fail "Servicio desconocido: $1 (válidos: ${SERVICIOS[*]} meilisearch)"
+# restart <service>: restarts only that one, without touching the rest of the stack.
+valid_service() {
+  local service
+  for service in "${SERVICES[@]}" meilisearch; do [[ "$service" == "$1" ]] && return 0; done
+  fail "Unknown service: $1 (valid: ${SERVICES[*]} meilisearch)"
   return 2
 }
 
 restart_one() {
-  local nombre=$1
-  servicio_valido "$nombre" || return 2
+  local name=$1
+  valid_service "$name" || return 2
   require_cmd go && require_cmd npm || return 1
   native_env || return 1
-  stop_one "$nombre"
-  if [[ "$nombre" == meilisearch ]]; then prepare_infra; return; fi
-  if ! puerto_libre "${PUERTOS[$nombre]}"; then
-    fail "Puerto ${PUERTOS[$nombre]} de $nombre ocupado por otro proceso"
+  stop_one "$name"
+  if [[ "$name" == meilisearch ]]; then prepare_infra; return; fi
+  if ! port_free "${PORTS[$name]}"; then
+    fail "Port ${PORTS[$name]} of $name is taken by another process"
     return 1
   fi
-  lanzar_servicio "$nombre"
+  launch_service "$name"
 }
 
 stop_all() {
   local name
   for name in pos-frontend admin storefront pos api mercadopago-mock wompi-mock meilisearch; do stop_one "$name"; done
-  log "MongoDB, Redis y Authentik permanecen activos; usa native.sh stop-infra para detenerlos"
+  log "MongoDB, Redis and Authentik stay running; use native.sh stop-infra to stop them"
 }
 
 stop_infra() {
   native_env || true
   stop_one meilisearch
   if command -v docker >/dev/null 2>&1 && [[ -f "$AUTHENTIK_DIR/docker-compose.yml" ]]; then
-    log "deteniendo Authentik"
+    log "stopping Authentik"
     authentik_compose stop >>"$(log_file authentik)" 2>&1 || true
   fi
-  cliente_redis -u "$REDIS_URL" shutdown nosave >/dev/null 2>&1 || true
+  redis_client -u "$REDIS_URL" shutdown nosave >/dev/null 2>&1 || true
   sudo_run systemctl stop "$MONGO_SERVICE"
 }
 
-# Estado por servicio: proceso, pid, puerto y respuesta HTTP. Termina con
-# código 1 si algo iniciado no responde, útil en scripts (`status && …`).
+# Status per service: process, pid, port and HTTP answer. Exits with
+# code 1 if something started does not answer, useful in scripts (`status && …`).
 status_all() {
-  local name estado pid puerto salud problemas=0
+  local name state pid port health problems=0
   native_env >/dev/null 2>&1 || true
-  printf '%-18s %-9s %-8s %-6s %s\n' SERVICIO ESTADO PID PUERTO SALUD
-  for name in "${SERVICIOS[@]}" meilisearch; do
-    puerto=${PUERTOS[$name]}
-    pid=-; salud=-
+  printf '%-18s %-9s %-8s %-6s %s\n' SERVICE STATE PID PORT HEALTH
+  for name in "${SERVICES[@]}" meilisearch; do
+    port=${PORTS[$name]}
+    pid=-; health=-
     if running "$name"; then
-      estado=running; pid=$(leer_pid "$name")
-      if curl -fsS --connect-timeout 1 --max-time 3 "http://127.0.0.1:$puerto${SALUD[$name]}" >/dev/null 2>&1; then
-        salud=ok
+      state=running; pid=$(read_pid "$name")
+      if curl -fsS --connect-timeout 1 --max-time 3 "http://127.0.0.1:$port${HEALTH_PATHS[$name]}" >/dev/null 2>&1; then
+        health=ok
       else
-        salud=sin-respuesta; problemas=1
+        health=no-answer; problems=1
       fi
-    elif ! puerto_libre "$puerto" 2>/dev/null; then
-      estado=ajeno
+    elif ! port_free "$port" 2>/dev/null; then
+      state=foreign
     else
-      estado=stopped
+      state=stopped
     fi
-    printf '%-18s %-9s %-8s %-6s %s\n' "$name" "$estado" "$pid" "$puerto" "$salud"
+    printf '%-18s %-9s %-8s %-6s %s\n' "$name" "$state" "$pid" "$port" "$health"
   done
   printf '%-18s %s\n' mongo "$(systemctl is-active "$MONGO_SERVICE" 2>/dev/null || echo stopped)"
-  printf '%-18s %s\n' redis "$(cliente_redis -u "${REDIS_URL:-redis://127.0.0.1:6379}" ping 2>/dev/null || echo stopped)"
-  if curl -fsS --max-time 3 "$AUTHENTIK_URL_SALUD" >/dev/null 2>&1; then
+  printf '%-18s %s\n' redis "$(redis_client -u "${REDIS_URL:-redis://127.0.0.1:6379}" ping 2>/dev/null || echo stopped)"
+  if curl -fsS --max-time 3 "$AUTHENTIK_HEALTH_URL" >/dev/null 2>&1; then
     printf '%-18s running\n' authentik
   else
     printf '%-18s stopped\n' authentik
   fi
-  [[ "$GO_RECARGA" == "1" ]] && printf 'recarga Go: activa (GO_RECARGA=0 la apaga)\n'
-  return "$problemas"
+  [[ "$GO_RECARGA" == "1" ]] && printf 'Go reload: on (GO_RECARGA=0 turns it off)\n'
+  return "$problems"
 }
 
-mostrar_logs() {
-  local name=${1:-api} archivo
-  [[ "$name" == npm || "$name" == reindex || "$name" == redis ]] || servicio_valido "$name" || return 2
-  archivo=$(log_file "$name")
-  [[ -f "$archivo" ]] || { fail "Aún no hay log de $name ($archivo)"; return 1; }
-  tail -n "${NATIVE_LOG_LINEAS:-200}" -F "$archivo"
+show_logs() {
+  local name=${1:-api} file
+  [[ "$name" == npm || "$name" == reindex || "$name" == redis ]] || valid_service "$name" || return 2
+  file=$(log_file "$name")
+  [[ -f "$file" ]] || { fail "There is no log for $name yet ($file)"; return 1; }
+  tail -n "${NATIVE_LOG_LINEAS:-200}" -F "$file"
 }
 
-uso() {
+usage() {
   cat <<EOF
-Uso: $0 <comando> [servicio]
+Usage: $0 <command> [service]
 
-  start                 inicia infraestructura y todo el stack
-  stop                  detiene los procesos del stack (Mongo y Redis siguen)
-  restart [servicio]    reinicia todo o solo un servicio
-  status                estado, pid, puerto y salud HTTP de cada servicio
-  logs [servicio]       sigue el log (por defecto api)
-  stop-infra            detiene MongoDB, Redis y Meilisearch
-  creds                 credenciales de prueba por rol
+  start                 starts the infrastructure and the whole stack
+  stop                  stops the stack processes (Mongo and Redis keep running)
+  restart [service]     restarts everything or just one service
+  status                state, pid, port and HTTP health of each service
+  logs [service]        follows the log (api by default)
+  stop-infra            stops MongoDB, Redis and Meilisearch
+  creds                 test credentials per role
 
-Servicios: ${SERVICIOS[*]} meilisearch
-           (restart authentik y logs authentik también funcionan)
+Services: ${SERVICES[*]} meilisearch
+          (restart authentik and logs authentik also work)
 Variables: GO_RECARGA=0, GO_RECARGA_INTERVALO, NATIVE_START_TIMEOUT,
            NATIVE_NPM_INSTALL=0, NATIVE_LOG_MAX_MB, NATIVE_RUNTIME_DIR,
            AUTHENTIK=0, AUTHENTIK_TIMEOUT
@@ -562,18 +562,18 @@ case "${1:-start}" in
   stop) stop_all ;;
   restart)
     if [[ "${2:-}" == "authentik" ]]; then
-      authentik_compose restart >>"$(log_file authentik)" 2>&1 && preparar_authentik
+      authentik_compose restart >>"$(log_file authentik)" 2>&1 && prepare_authentik
     elif [[ -n "${2:-}" ]]; then restart_one "$2"; else stop_all; start_all; fi ;;
-  __vigilar-go)
-    shift; native_env || exit 1; vigilar_go "$@" ;;
+  __watch-go)
+    shift; native_env || exit 1; watch_go "$@" ;;
   stop-infra) stop_infra ;;
   status) status_all ;;
   creds|credentials|users) exec "$SCRIPT_DIR/start.sh" creds ;;
   logs)
     if [[ "${2:-}" == "authentik" ]]; then authentik_compose logs -f --tail 100 server worker; exit; fi
-    mostrar_logs "${2:-api}" ;;
-  help|-h|--help) uso ;;
-  *) uso >&2; exit 2 ;;
+    show_logs "${2:-api}" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
 esac
 
 }
