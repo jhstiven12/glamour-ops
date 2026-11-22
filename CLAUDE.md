@@ -72,6 +72,15 @@ GLAMOUR/
 | `operator` | Encargado de UNA sucursal (la asignada): ve su stock, sus pedidos y sus ventas/reportes POS; ajusta stock y cambia el estado de pedidos de su sucursal. Puede PEDIR que se active un producto desactivado; solo se activa si un admin acepta la solicitud. En reportes, ventas POS y turnos de caja solo consulta los últimos 7 días (hoy y los 6 anteriores); lo anterior es del admin. Sin sucursal asignada no entra. No ve contabilidad, nómina, usuarios ni configuración |
 | `admin` | Todo: admin panel, contabilidad, usuarios, configuración |
 
+## 🌐 Idioma
+
+- **Conversación con el agente**: español (es-CO) con jerga técnica de desarrollo.
+- **Código**: TODO en inglés estándar e idiomático de cada lenguaje — variables, funciones, tipos, archivos, carpetas, clases CSS, comentarios, nombres de tests, logs internos, commits y documentación.
+- **Vistas**: TODO lo que ve el usuario final en español — textos de pantalla, correos, tirilla, mensajes de error, URLs visibles (`/catalogo`, `/admin/nomina`).
+- **Glosario**: `ops/GLOSSARY.md` fija la traducción de cada término de negocio; consultarlo antes de nombrar y agregar la fila si falta.
+- **Contratos congelados**: claves JSON, campos BSON, rutas, códigos de error y colecciones no se renombran fuera de la fase de contratos. `ops/tests/contract_snapshot.py` debe pasar sin diferencias.
+- **Trinquete**: `ops/tests/check_english.py` no puede subir; código nuevo nunca agrega español.
+
 ## ⚠️ Reglas de Oro
 
 1. **NO rediseñar** la tienda online — solo mejoras (a11y, perf, SEO, DX).
@@ -80,7 +89,7 @@ GLAMOUR/
 4. **Preguntar antes de cambios estructurales** en schemas Go o APIs.
 5. **Nunca commitear secretos** — `.env` en `.gitignore` de cada repo.
 6. **Verificar antes de cerrar** — `go vet`, `npm run lint`, build.
-7. **Commits semánticos**: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
+7. **Commits semánticos en inglés**: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
 8. **Imágenes de producto**: descargar a `backend/uploads/` con UUID, guardar `/uploads/<uuid>.ext`.
 9. **Slugify**: replicar el algoritmo canónico de `glamour-go/pkg/slug/slug.go` (á→a, é→e, í→i, ó→o, ú→u, ñ→n).
 10. **Shades**: siempre generar `_id: ObjectId()` por tono (el frontend lo requiere) y preservar en upserts.

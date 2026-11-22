@@ -2,8 +2,12 @@
 
 ## 🌐 Idioma y Comunicación
 
-- **Idioma por defecto**: español (es-CO) con jerga técnica de desarrollo.
-- **Código**: nombres de variables, funciones, commits y documentación en español.
+- **Conversación con el agente**: español (es-CO) con jerga técnica de desarrollo.
+- **Código**: TODO en inglés estándar e idiomático de cada lenguaje — variables, funciones, tipos, archivos, carpetas, clases CSS, comentarios, nombres de tests, logs internos, commits y documentación.
+- **Vistas**: TODO lo que ve el usuario final en español — textos de pantalla, correos, tirilla, mensajes de error, URLs visibles (`/catalogo`, `/admin/nomina`).
+- **Glosario**: `ops/GLOSSARY.md` fija la traducción de cada término de negocio; consultarlo antes de nombrar y agregar la fila si falta.
+- **Contratos congelados**: claves JSON, campos BSON, rutas, códigos de error y colecciones no se renombran fuera de la fase de contratos. `ops/tests/contract_snapshot.py` debe pasar sin diferencias.
+- **Trinquete**: `ops/tests/check_english.py` no puede subir; código nuevo nunca agrega español.
 - **Comentarios en código**: NO agregar a menos que sea estrictamente necesario.
 - **Respuestas**: concisas, directas, sin preámbulos ni emojis.
 - **Modo inglés**: disponible. El agente puede responder en inglés si el prompt está en inglés, con la misma calidad profesional.
@@ -64,7 +68,7 @@ GLAMOUR/
 4. **Preguntar antes de cambios estructurales** en schemas o APIs.
 5. **Nunca commitear secretos** — `.env` en `.gitignore`.
 6. **Verificar antes de cerrar** — correr lint, tests, build.
-7. **Commits semánticos**: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
+7. **Commits semánticos en inglés**: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
 8. **Importaciones**: seguir el patrón canónico de `import_atenea.py`.
 9. **Imágenes de producto**: descargar a `backend/uploads/` con UUID, guardar `/uploads/<uuid>.ext`.
 10. **Slugify**: replicar el algoritmo canónico con soporte de acentos (á→a, é→e, í→i, ó→o, ú→u, ñ→n).

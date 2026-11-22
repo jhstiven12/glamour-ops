@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Freeze everything the outside world can observe, so that renaming code to
+English can be proven not to change it.
+
+Go backend: struct tags (json/bson), registered routes and every string literal
+that is not a log line or CLI output (collections, error codes, Redis keys,
+headers, stored enum values, user-facing messages, e-mail templates).
+
+Frontends: every string literal outside tests, imports and console calls
+(API paths, storage keys, UI copy) plus JSX text.
+
+Usage (from anywhere):
+  ops/tests/contract_snapshot.py            compare against the baseline, exit 1 on any diff
+  ops/tests/contract_snapshot.py --update   rewrite the baseline (only when a change is intended)
+  ops/tests/contract_snapshot.py --only glamour-go admin-panel
+"""
+import argparse
+import difflib
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+from srcscan import ROOT, code_only, is_test, read, scan, strings_with_context, walk
+
+BASELINE = Path(__file__).resolve().parent / "snapshots" / "contracts"
+
+GO_REPOS = ["glamour-go", "print-agent"]
+JS_REPOS = ["admin-panel", "pos-frontend", "storefront-next"]
+JS_EXTS = {".js", ".jsx", ".mjs"}
+
+GO_TAG = re.compile(r'\b(json|bson|form|query|param|validate):"([^"]*)"')
+GO_ROUTE = re.compile(r'\.(Get|Post|Put|Patch|Delete|Head|Options|All|Group)\(\s*$')
+GO_INTERNAL_OUTPUT = re.compile(
+    r'(?:\.(?:Msg|Msgf|Str|Strs|Int|Int64|Uint|Uint64|Bool|Dur|Time|Float64|Interface|Any|Stringer|Bytes|Hex|RawJSON|AnErr)'
+    r'|fmt\.F?[Pp]rint(?:f|ln)?|log\.\w+|flag\.\w+)\([^()"]*$'
+)
+JS_IGNORED_CONTEXT = re.compile(
+    r'(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*|\bconsole\.\w+\([^()"]*|\bvi\.mock\(\s*)$'
+)
+JSX_TEXT = re.compile(r'(?:<[A-Za-z/][^<>]*>|\})([^<>{}]+)(?=</|<[A-Za-z]|\{)')
+
+
+def render(counter):
+    return "".join(f"{count}\t{value!r}\n" for value, count in sorted(counter.items()))
+
+
+def snapshot_go(repo):
+    tags, routes, literals = Counter(), Counter(), Counter()
+    for path in walk(ROOT / repo, {".go"}):
+        if is_test(path.relative_to(ROOT)):
+            continue
+        for tail, value in strings_with_context(scan(read(path), ".go")):
+            for kind, tag in GO_TAG.findall(value):
+                tags[f"{kind}:{tag}"] += 1
+            route = GO_ROUTE.search(tail)
+            if route:
+                routes[f"{route.group(1).upper()} {value}"] += 1
+            if not GO_INTERNAL_OUTPUT.search(tail):
+                literals[value] += 1
+    return {"struct-tags": tags, "routes": routes, "strings": literals}
+
+
+def snapshot_js(repo):
+    literals, jsx = Counter(), Counter()
+    for path in walk(ROOT / repo / "src", JS_EXTS):
+        if is_test(path.relative_to(ROOT)):
+            continue
+        tokens = scan(read(path), path.suffix)
+        for tail, value in strings_with_context(tokens):
+            if value and not JS_IGNORED_CONTEXT.search(tail):
+                literals[value] += 1
+        for text in JSX_TEXT.findall(code_only(tokens)):
+            text = " ".join(text.split())
+            if re.search(r"[A-Za-zÀ-ÿ]{2}", text) and not re.search(r"[=;|&]|\)\s*$|^\s*[)\]]", text):
+                jsx[text] += 1
+    return {"strings": literals, "jsx-text": jsx}
+
+
+def build(repos):
+    files = {}
+    for repo in repos:
+        if not (ROOT / repo).exists():
+            continue
+        parts = snapshot_go(repo) if repo in GO_REPOS else snapshot_js(repo)
+        for name, counter in parts.items():
+            files[f"{repo}.{name}.txt"] = render(counter)
+    return files
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--update", action="store_true", help="rewrite the baseline")
+    parser.add_argument("--only", nargs="+", choices=GO_REPOS + JS_REPOS, help="limit to these repos")
+    args = parser.parse_args()
+
+    files = build(args.only or GO_REPOS + JS_REPOS)
+
+    if args.update:
+        BASELINE.mkdir(parents=True, exist_ok=True)
+        for name, content in files.items():
+            (BASELINE / name).write_text(content, encoding="utf-8")
+            print(f"written  {name}  ({content.count(chr(10))} entries)")
+        return 0
+
+    changed = 0
+    for name, content in files.items():
+        target = BASELINE / name
+        if not target.exists():
+            print(f"MISSING  {name}: no baseline, run with --update")
+            changed += 1
+            continue
+        old = target.read_text(encoding="utf-8")
+        if old == content:
+            print(f"ok       {name}")
+            continue
+        changed += 1
+        print(f"CHANGED  {name}")
+        diff = difflib.unified_diff(old.splitlines(), content.splitlines(), "baseline", "current", lineterm="", n=0)
+        for line in diff:
+            if not line.startswith(("---", "+++", "@@")):
+                print("   " + line)
+    return 1 if changed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,50 @@
+{
+  "glamour-go": {
+    "paths": 100,
+    "identifiers": 4636,
+    "comments": 5968,
+    "test-names": 10,
+    "logs": 78,
+    "docs": 5
+  },
+  "admin-panel": {
+    "paths": 167,
+    "identifiers": 3918,
+    "comments": 3791,
+    "test-names": 1008,
+    "logs": 0,
+    "docs": 2
+  },
+  "pos-frontend": {
+    "paths": 45,
+    "identifiers": 847,
+    "comments": 805,
+    "test-names": 207,
+    "logs": 0,
+    "docs": 2
+  },
+  "storefront-next": {
+    "paths": 50,
+    "identifiers": 591,
+    "comments": 1518,
+    "test-names": 338,
+    "logs": 0,
+    "docs": 1
+  },
+  "ops": {
+    "paths": 24,
+    "identifiers": 354,
+    "comments": 621,
+    "test-names": 0,
+    "logs": 0,
+    "docs": 7
+  },
+  "print-agent": {
+    "paths": 10,
+    "identifiers": 971,
+    "comments": 733,
+    "test-names": 0,
+    "logs": 14,
+    "docs": 1
+  }
+}
