@@ -1,5 +1,5 @@
 // Generates the browser and app icons of the store, the admin panel and the POS
-// (one orchid, one colour per app). Usage: node generate.js [output folder]; then
+// (one letter G, one colour per app). Usage: node generate.js [output folder]; then
 // copy the files into each app and bump the ?v= in its index.html and manifest.
 const fs = require('fs');
 const E2E = require('path').resolve(__dirname, '../../tests/e2e-session');
@@ -12,23 +12,22 @@ const APPS = {
   pos:   { stops: ['#FFD166', '#FF7A2F', '#F23A5E'], glow: '#E11D74', core: ['#F0591F', '#C73B12'], tint: '#FFEDD9' },
 };
 
-/* One orchid, drawn for 16 px: five petals cut apart by thin gaps, and the
-   column and lip in the app colour.
+/* One geometric G: an open ring with round ends and its crossbar, drawn as a
+   single stroke so it stays even at 16 px.
    `bleed`  = full square (maskable / Apple), else a rounded tile.
-   `scale`  = shrinks the flower into the maskable safe zone.
-   `detail` = depth for big sizes (shadow, rim light); small ones stay crisp.
+   `scale`  = shrinks the letter into the maskable safe zone.
+   `detail` = depth for big sizes (shadow, rim light); small ones stay crisp
+              and a touch bolder.
    `mono`   = white silhouette for the notification badge. */
 function svg(app, { bleed = false, scale = 1, mono = false, detail = true } = {}) {
   const { stops, glow, core, tint } = APPS[app];
-  const petal = (rot, rx, ry, cy) => `<ellipse cx="32" cy="${cy}" rx="${rx}" ry="${ry}" transform="rotate(${rot} 32 33.5)"/>`;
-  const petals = [petal(146, 5.9, 10.6, 20.2), petal(-146, 5.9, 10.6, 20.2), petal(0, 6.6, 11.4, 19.4), petal(70, 9, 11.6, 19.6), petal(-70, 9, 11.6, 19.6)].join('');
-  const lip = (fill) => `<circle cx="32" cy="33.4" r="4.4" fill="${fill}"/><ellipse cx="32" cy="39.6" rx="5.3" ry="3.9" fill="${fill}"/>`;
-  const mask = `<mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
-      <g fill="#fff" stroke="#000" stroke-width="1.7">${petals}</g>${mono ? `${lip('#000')}<circle cx="32" cy="33.2" r="1.6" fill="#fff"/>` : ''}
-    </mask>`;
-  const place = `translate(32 32) scale(${scale}) translate(-32 -32.6)`;
+  const R = 14.6;
+  const top = [32.8 + R * Math.cos(Math.PI * 0.24), 32 - R * Math.sin(Math.PI * 0.24)].map((n) => n.toFixed(2));
+  const letter = (paint, width) => `<path d="M${top[0]} ${top[1]}A${R} ${R} 0 1 0 ${(32.8 + R).toFixed(2)} 32.6H34.4" fill="none" stroke="${paint}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const width = detail ? 7.6 : 8.4;
+  const place = `translate(32 32) scale(${scale}) translate(-32 -32)`;
   if (mono) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs>${mask}</defs><g transform="${place}"><g mask="url(#cut)"><rect width="64" height="64" fill="#fff"/></g></g></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><g transform="${place}">${letter('#fff', 8)}</g></svg>`;
   }
   const rx = bleed ? 0 : 15;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
@@ -45,15 +44,11 @@ function svg(app, { bleed = false, scale = 1, mono = false, detail = true } = {}
     <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#fff" stop-opacity=".4"/><stop offset=".5" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#000" stop-opacity=".14"/>
     </linearGradient>
-    <radialGradient id="petal" gradientUnits="userSpaceOnUse" cx="32" cy="31" r="24">
-      <stop offset=".35" stop-color="#fff"/><stop offset="1" stop-color="${tint}"/>
-    </radialGradient>
-    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="${core[0]}"/><stop offset="1" stop-color="${core[1]}"/>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="20" y1="14" x2="46" y2="52">
+      <stop offset=".3" stop-color="#fff"/><stop offset="1" stop-color="${tint}"/>
     </linearGradient>
     ${detail ? `<filter id="lift" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="1.6" stdDeviation="1.7" flood-color="${core[1]}" flood-opacity=".42"/></filter>` : ''}
     <clipPath id="tile"><rect width="64" height="64" rx="${rx}"/></clipPath>
-    ${mask}
   </defs>
   <g clip-path="url(#tile)">
     <rect width="64" height="64" fill="url(#bg)"/>
@@ -61,11 +56,7 @@ function svg(app, { bleed = false, scale = 1, mono = false, detail = true } = {}
     <rect width="64" height="64" fill="url(#shine)"/>
   </g>
   ${detail && !bleed ? `<rect x=".6" y=".6" width="62.8" height="62.8" rx="${rx - 0.6}" fill="none" stroke="url(#rim)" stroke-width=".9"/>` : ''}
-  <g transform="${place}">
-    <g ${detail ? 'filter="url(#lift)"' : ''}><g mask="url(#cut)"><rect width="64" height="64" fill="url(#petal)"/></g></g>
-    ${lip('url(#lip)')}
-    <circle cx="32" cy="33.2" r="1.7" fill="#fff" fill-opacity=".95"/>
-  </g>
+  <g transform="${place}" ${detail ? 'filter="url(#lift)"' : ''}>${letter('url(#ink)', width)}</g>
 </svg>
 `;
 }
