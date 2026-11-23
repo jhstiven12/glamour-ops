@@ -42,7 +42,6 @@
 1	'Cancelar'
 1	'Cantidad'
 1	'Cargando el historial…'
-1	'Cargando operadores…'
 1	'Cargando ventas…'
 1	'Carrito de venta'
 1	'Carrito vacío'
