@@ -62,9 +62,9 @@ Total of the limits: ~4.2 GB, with 3 GB of swap as a cushion (`swappiness=10`). 
 
 ### Version to install
 
-The server installs **what is on GitHub**, not what is on the development computer. The API uses **`v1.15.0-stable`**; the admin, **`v1.14.1-stable`**; the POS, **`v1.6.1-stable`**; the store, **`v1.4.0-stable`**. `.env.prod.example` pins these references.
+The server installs **what is on GitHub**, not what is on the development computer. The API uses **`v1.17.0-stable`**; the admin, **`v1.16.0-stable`**; the POS, **`v1.8.0-stable`**; the store, **`v1.6.0-stable`**. `.env.prod.example` pins these references.
 
-- `glamour-ops`, where this installer lives, is at **`v1.18.1-stable`**. It is used with `git -C ops checkout v1.18.1-stable` after cloning it (§3).
+- `glamour-ops`, where this installer lives, is at **`v1.20.0-stable`**. It is used with `git -C ops checkout v1.20.0-stable` after cloning it (§3).
 - If another version is to be deployed later, changing the `REF_*` in `datos.env` is enough.
 - The API needs the `PAGOS_ONLINE`/`CORREO` switches, included since `v1.0.0-stable`. Without them it does not start in production, because it requires Wompi and SMTP.
 
@@ -77,7 +77,7 @@ cd /opt/glamour
 export GITHUB_TOKEN=<token de solo lectura>          # no se guarda en disco
 git clone "https://x-access-token:${GITHUB_TOKEN}@github.com/jhstiven12/glamour-ops.git" ops
 git -C ops remote set-url origin https://github.com/jhstiven12/glamour-ops.git
-git -C ops checkout -q v1.18.1-stable      # instalador para cualquier proveedor
+git -C ops checkout -q v1.20.0-stable      # instalador para cualquier proveedor
 
 cd ops/produccion
 cp .env.prod.example datos.env
