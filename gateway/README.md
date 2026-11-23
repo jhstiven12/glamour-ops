@@ -1,29 +1,29 @@
 # Kong Gateway — GLAMOUR
 
-Punto de entrada único delante de los dos backends Go. Kong OSS 3.9 en modo
-**DB-less**: toda la configuración vive en [`kong.yml`](kong.yml), que se
-versiona con el código. No hay Postgres ni estado que respaldar.
+Single entry point in front of the two Go backends. Kong OSS 3.9 in
+**DB-less** mode: the whole configuration lives in [`kong.yml`](kong.yml), which is
+versioned with the code. There is no Postgres and no state to back up.
 
 ```bash
 docker compose -f ops/gateway/docker-compose.yml up -d
 ```
 
-| Endpoint | Puerto | Para qué |
+| Endpoint | Port | What for |
 |---|---|---|
-| Proxy | `http://localhost:8000` | Punto de entrada de la API y del POS |
-| Admin API | `http://127.0.0.1:8001` | Inspección (en DB-less es de solo lectura) |
-| Status | `http://localhost:8100` | `/status` y `/metrics` |
+| Proxy | `http://localhost:8000` | Entry point of the API and the POS |
+| Admin API | `http://127.0.0.1:8001` | Inspection (read-only in DB-less) |
+| Status | `http://localhost:8100` | `/status` and `/metrics` |
 
-Lo levanta `./start.sh` junto al resto del stack (aparece en `status` y en
-`health` como `gateway`). Los puertos directos (`6010`, `6001`) **siguen
-abiertos**, así que siempre se puede depurar sin el gateway de por medio.
+`./start.sh` brings it up together with the rest of the stack (it shows up in `status` and in
+`health` as `gateway`). The direct ports (`6010`, `6001`) **stay
+open**, so you can always debug without the gateway in between.
 
-**Quién enruta por él hoy:** los **tres frontends** (storefront, admin-panel y
-pos-frontend) en el modo gateway, y el stack contenerizado. El dev nativo
-(`ops/native.sh`) va directo a los puertos; con `REQUIRE_GATEWAY=true` esos
-puertos rechazan todo lo que no pase por Kong.
+**Who routes through it today:** the **three frontends** (storefront, admin-panel and
+pos-frontend) in gateway mode, and the containerized stack. The native dev setup
+(`ops/native.sh`) goes straight to the ports; with `REQUIRE_GATEWAY=true` those
+ports reject everything that does not go through Kong.
 
-## Mapa de rutas
+## Route map
 
 ```
 http://localhost:8000/api/v1/…    →  glamour-api  (host:6010)
@@ -32,92 +32,91 @@ http://localhost:8000/feed|/sitemap.xml|/robots.txt|/uploads|/health
 http://localhost:8000/pos/…       →  glamour-pos  (host:6001, sin el prefijo)
 ```
 
-Los backends corren **nativos** en el host (systemd / `start.sh`), no en Docker;
-por eso cada servicio apunta a `host.docker.internal`.
+The backends run **natively** on the host (systemd / `start.sh`), not in Docker;
+that is why every service points to `host.docker.internal`.
 
-## Modelo de autorización: deny-by-default
+## Authorization model: deny-by-default
 
-**Toda ruta exige JWT salvo las que `kong.yml` abre a propósito.** El catch-all
-de cada servicio (`/api/v1`, `/pos`) lleva `jwt`; las excepciones son rutas con
-`methods` y regex anclados, que Kong prefiere porque casan más campos.
+**Every route requires a JWT except the ones `kong.yml` opens on purpose.** The catch-all
+of each service (`/api/v1`, `/pos`) carries `jwt`; the exceptions are routes with
+`methods` and anchored regexes, which Kong prefers because they match more fields.
 
-La autorización de la API es **por método**: `/api/v1/products` es público en
-GET y admin en POST. Por eso las rutas abiertas declaran el método: un POST al
-mismo path no las casa y cae en el catch-all con JWT.
+The API's authorization is **per method**: `/api/v1/products` is public on
+GET and admin on POST. That is why the open routes declare the method: a POST to the
+same path does not match them and falls into the catch-all with JWT.
 
-| Nivel | En Go | En Kong |
+| Level | In Go | In Kong |
 |---|---|---|
-| pública | handler sin `Protect`/`OptionalAuth` | ruta sin `jwt` (`api-publica-get`, `api-publica-post`, `pos-public`) |
-| opcional | `OptionalAuth` | `jwt` + `anonymous: anonimo` (`api-opcional-*`, `api-checkout`) |
-| protegida | `Protect`, `POSAuthenticate*` | catch-all con `jwt` |
+| public | handler without `Protect`/`OptionalAuth` | route without `jwt` (`api-publica-get`, `api-publica-post`, `pos-public`) |
+| optional | `OptionalAuth` | `jwt` + `anonymous: anonimo` (`api-opcional-*`, `api-checkout`) |
+| protected | `Protect`, `POSAuthenticate*` | catch-all with `jwt` |
 
-**Contrato verificado por test.** `glamour-go/internal/router/gateway_contract_test.go`
-monta los routers de Go, clasifica sus ~278 rutas *ejecutándolas* y falla si
-alguna no casa con el nivel que le da `kong.yml` (ruta protegida abierta en Kong,
-o pública bloqueada). También exige que todo `jwt` use `kid` y vida máxima, y
-que cualquier `request-transformer` de ruta repita el secreto del gateway.
-**Ruta nueva en Go ⇒ `go test ./internal/router/`.**
+**Contract verified by a test.** `glamour-go/internal/router/gateway_contract_test.go`
+mounts the Go routers, classifies their ~278 routes *by executing them* and fails if
+any of them does not match the level `kong.yml` gives it (a protected route open in Kong,
+or a public one blocked). It also requires every `jwt` to use `kid` and a maximum lifetime, and
+every route `request-transformer` to repeat the gateway secret.
+**New route in Go ⇒ `go test ./internal/router/`.**
 
-### Qué valida el gateway
+### What the gateway validates
 
-- **plugin `jwt`**: firma (clave buscada por el `kid` de la cabecera), `exp`, y
-  `maximum_expiration: 3600` — un token que viva más de 1 h se rechaza.
-- **`post-function` por servicio** (sandbox Lua): `iss`, `iat` no futuro, y que
-  `azp`/`aud` sea una app permitida *para ese servicio*:
+- **`jwt` plugin**: signature (key looked up by the header's `kid`), `exp`, and
+  `maximum_expiration: 3600` — a token that lives longer than 1 h is rejected.
+- **`post-function` per service** (Lua sandbox): `iss`, `iat` not in the future, and that
+  `azp`/`aud` is an allowed app *for that service*:
   - API: `glamour-store`, `glamour-admin-panel`, `pos-backend-svc`
   - POS: `glamour-pos`, `glamour-admin-panel`
 
-  Todas las apps de Authentik firman con la misma clave: sin esto, un token del
-  POS valía en la API de la tienda. En rutas opcionales, un token presente pero
-  inválido se rechaza (igual que `OptionalAuth`). `?token=` en la URL se
-  rechaza salvo en el SSE de inventario.
-- `nbf` **no** se exige en Kong: Authentik no lo emite y el plugin exige que todo
-  claim listado exista. Go lo valida cuando viene.
+  All Authentik apps sign with the same key: without this, a POS
+  token was valid on the store API. On optional routes, a token that is present but
+  invalid is rejected (same as `OptionalAuth`). `?token=` in the URL is
+  rejected except on the inventory SSE.
+- `nbf` is **not** required in Kong: Authentik does not issue it and the plugin requires every
+  listed claim to exist. Go validates it when it comes.
 
-**Go repite todo** (defensa en profundidad: `OIDC_ALLOWED_CLIENTS`,
-`OIDC_ALLOWED_CLIENTS_POS`) y además decide el rol, que vive en Mongo. Las
-escrituras del POS exigen además un token de la app de la caja: un token del
-panel admin solo lee.
+**Go repeats everything** (defense in depth: `OIDC_ALLOWED_CLIENTS`,
+`OIDC_ALLOWED_CLIENTS_POS`) and also decides the role, which lives in Mongo. POS
+writes also require a token from the register app: a token from the
+admin panel can only read.
 
-### Nada llega al backend sin pasar por aquí
+### Nothing reaches the backend without going through here
 
-Kong añade `X-Gateway-Auth: <secreto>` a toda petición (request-transformer con
-`replace` + `add`: pisa lo que mande el cliente). Con `REQUIRE_GATEWAY=true` los
-backends responden 403 a lo que no lo traiga; solo `/health` desde loopback
-queda abierto (start.sh).
+Kong adds `X-Gateway-Auth: <secreto>` to every request (request-transformer with
+`replace` + `add`: it overwrites whatever the client sends). With `REQUIRE_GATEWAY=true` the
+backends answer 403 to anything that does not carry it; only `/health` from loopback
+stays open (start.sh).
 
-- El secreto vive en `ops/gateway/.env` (ignorado por git) y el mismo valor en
-  `glamour-go/.env`. Generarlo: `openssl rand -hex 32`.
-- `kong.yml` es una **plantilla** con `__GATEWAY_SHARED_SECRET__`: `render.sh`
-  la materializa en `/tmp/kong.yml` dentro del contenedor antes de arrancar y
-  antes de cada `kong reload`. No pegar el secreto en `kong.yml`.
-- **Dev nativo** (`ops/native.sh`) va directo a :6010/:6001, así que ahí
-  `REQUIRE_GATEWAY=false`. El compose contenerizado lo pone en `true`.
+- The secret lives in `ops/gateway/.env` (ignored by git) and the same value in
+  `glamour-go/.env`. To generate it: `openssl rand -hex 32`.
+- `kong.yml` is a **template** with `__GATEWAY_SHARED_SECRET__`: `render.sh`
+  materializes it into `/tmp/kong.yml` inside the container before starting and
+  before every `kong reload`. Do not paste the secret into `kong.yml`.
+- **Native dev** (`ops/native.sh`) goes straight to :6010/:6001, so there
+  `REQUIRE_GATEWAY=false`. The containerized compose sets it to `true`.
 
-### Vida de los tokens
+### Token lifetimes
 
-| App | Access | Renovación |
+| App | Access | Renewal |
 |---|---|---|
-| tienda (`glamour-store`) | 10 min | refresh token (7 d), rotado en cada uso |
-| admin (`glamour-admin-panel`) | 10 min | refresh token (10 h), rotado en cada uso |
-| caja (`glamour-pos`) | 15 min | sesión propia del backend POS (12 h) en cookie HttpOnly |
+| store (`glamour-store`) | 10 min | refresh token (7 d), rotated on every use |
+| admin (`glamour-admin-panel`) | 10 min | refresh token (10 h), rotated on every use |
+| register (`glamour-pos`) | 15 min | the POS backend's own session (12 h) in an HttpOnly cookie |
 
-Authentik **no emite refresh token en el password grant** del PIN (lo atiende
-como client_credentials, `providers/oauth2/views/token.py`). Por eso la caja
-tiene su propia sesión: `POST /pos/auth/refresh` y `/pos/auth/logout` se
-autentican con la cookie `glamour_pos_refresh` (HttpOnly, SameSite=Strict,
-guardada en Redis como hash, rotada en cada uso; reusar una ya consumida revoca
-la sesión entera) y piden a Authentik un access token nuevo con la App password
-del cajero.
+Authentik **does not issue a refresh token in the password grant** of the PIN (it handles it
+as client_credentials, `providers/oauth2/views/token.py`). That is why the register
+has its own session: `POST /pos/auth/refresh` and `/pos/auth/logout` are
+authenticated with the `glamour_pos_refresh` cookie (HttpOnly, SameSite=Strict,
+stored in Redis as a hash, rotated on every use; reusing one that was already consumed revokes
+the whole session) and ask Authentik for a new access token with the cashier's App password.
 
-Un access token revocado **sigue siendo válido hasta su `exp`**: un JWT se valida
-sin consultar al IdP. La vida corta es la mitigación real.
+A revoked access token **stays valid until its `exp`**: a JWT is validated
+without asking the IdP. The short lifetime is the real mitigation.
 
-### Rotación de la clave de Authentik
+### Authentik key rotation
 
-El plugin `jwt` de Kong OSS no lee JWKS remotos (eso es `openid-connect`,
-Enterprise), así que las claves van incrustadas en `kong.yml`, **una credencial
-por `kid`**. `sync-jwks.sh` las mantiene:
+Kong OSS's `jwt` plugin does not read remote JWKS (that is `openid-connect`,
+Enterprise), so the keys are embedded in `kong.yml`, **one credential
+per `kid`**. `sync-jwks.sh` keeps them up to date:
 
 ```bash
 ./sync-jwks.sh            # baja el JWKS de cada app y actualiza kong.yml
@@ -125,225 +124,224 @@ por `kid`**. `sync-jwks.sh` las mantiene:
 ./sync-jwks.sh --prune    # retira claves que el IdP ya no publica
 ```
 
-Nunca borra una clave sin `--prune`: tras una rotación conviven la vieja y la
-nueva, y los tokens firmados con cualquiera validan. Runbook:
+It never deletes a key without `--prune`: after a rotation the old and the
+new one coexist, and tokens signed with either validate. Runbook:
 
-1. Authentik emite el certificado nuevo y lo asigna a los providers.
-2. El timer (abajo) lo sincroniza en ≤15 min; Kong acepta ambas claves.
-3. Pasada 1 h (vida máxima de un token), `./sync-jwks.sh --prune --reload`.
+1. Authentik issues the new certificate and assigns it to the providers.
+2. The timer (below) syncs it within ≤15 min; Kong accepts both keys.
+3. Once 1 h has passed (a token's maximum lifetime), `./sync-jwks.sh --prune --reload`.
 
-Timer de systemd (archivos incluidos, se instalan a mano):
+systemd timer (files included, installed by hand):
 
 ```bash
 sudo cp glamour-sync-jwks.service glamour-sync-jwks.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now glamour-sync-jwks.timer
 ```
 
-Go no necesita nada: `keyfunc` refresca el JWKS cada hora y ante un `kid`
-desconocido.
+Go needs nothing: `keyfunc` refreshes the JWKS every hour and on an unknown
+`kid`.
 
-### Verificación
+### Verification
 
 ```bash
 ops/tests/gateway-authz.sh            # matriz de autorización contra :8000
 DIRECTO=1 ops/tests/gateway-authz.sh  # + bypass (requiere REQUIRE_GATEWAY=true)
 ```
 
-Distingue quién rechazó por `X-Kong-Upstream-Latency`: si falta, la petición no
-llegó al backend.
+It tells who rejected by `X-Kong-Upstream-Latency`: if it is missing, the request did not
+reach the backend.
 
-## Observabilidad
+## Observability
 
-- **Métricas** — plugin `prometheus` en `:8100/metrics`. Lo recoge **Vector**
-  (`app_metrics`), igual que hace con los backends Go, y las empuja a Prometheus
-  por `remote_write`. Prometheus aquí no scrapea por su cuenta.
-- **Logs por petición** — plugin `http-log` → Vector `:9880/kong` →
-  `kong_access_normalize` → misma redacción de PII y mismo índice
-  `logs-glamour-*` que el resto. Quedan correlacionados con los del backend por
-  `transaction_id`, e incluyen `duration_ms` (total) y `gateway_ms` (lo que
-  añade Kong), que juntos dicen si una ruta lenta lo es por el gateway o por el
+- **Metrics** — `prometheus` plugin on `:8100/metrics`. **Vector** collects it
+  (`app_metrics`), just as it does with the Go backends, and pushes them to Prometheus
+  via `remote_write`. Prometheus does not scrape on its own here.
+- **Per-request logs** — `http-log` plugin → Vector `:9880/kong` →
+  `kong_access_normalize` → the same PII redaction and the same
+  `logs-glamour-*` index as the rest. They are correlated with the backend's by
+  `transaction_id`, and include `duration_ms` (total) and `gateway_ms` (what
+  Kong adds), which together tell whether a slow route is slow because of the gateway or the
   backend.
-- **Logs internos** — plugin `opentelemetry` → Vector `:4318/v1/logs`. Cubre lo
-  que Kong escribe en su `error_log` (arranque, avisos, fallos de plugin). No
-  sustituye al anterior: una petición correcta no escribe nada ahí.
-- **Trazas** — ver abajo. Las tres señales del gateway están conectadas.
+- **Internal logs** — `opentelemetry` plugin → Vector `:4318/v1/logs`. It covers what
+  Kong writes to its `error_log` (startup, warnings, plugin failures). It does not
+  replace the previous one: a successful request writes nothing there.
+- **Traces** — see below. The gateway's three signals are connected.
 
-### Trazas
+### Traces
 
-Plugin `opentelemetry` → Data Prepper, que es quien produce los índices
-`otel-v1-apm-span-*` que exige Trace Analytics de OpenSearch. Su
-`otel_trace_source` habla gRPC y este plugin solo OTLP/HTTP, así que se activó
-`unframed_requests: true` en
-`ops/observability/data-prepper/pipelines.yaml`: acepta el POST protobuf en el
-mismo puerto, en la ruta del servicio gRPC (de ahí la URL larga del
-`traces_endpoint`). Los backends Go siguen usando gRPC contra ese mismo source.
+`opentelemetry` plugin → Data Prepper, which is what produces the
+`otel-v1-apm-span-*` indexes that OpenSearch's Trace Analytics requires. Its
+`otel_trace_source` speaks gRPC and this plugin only OTLP/HTTP, so
+`unframed_requests: true` was enabled in
+`ops/observability/data-prepper/pipelines.yaml`: it accepts the protobuf POST on the
+same port, on the gRPC service's path (hence the long URL of the
+`traces_endpoint`). The Go backends keep using gRPC against that same source.
 
-Con la propagación W3C por defecto, el `traceparent` que inyecta Kong lo
-continúa el tracer del backend: **una sola traza gateway → API**, verificado con
-spans de `glamour-kong` y `glamour-api` compartiendo `traceId`.
+With the default W3C propagation, the `traceparent` that Kong injects is
+continued by the backend's tracer: **a single gateway → API trace**, verified with
+`glamour-kong` and `glamour-api` spans sharing `traceId`.
 
-**Si las trazas dejan de aparecer, mira primero `KONG_TRACING_INSTRUMENTATIONS`.**
-Viene apagado por defecto: sin él, el plugin no tiene spans que exportar y el
-`traces_endpoint` queda mudo **sin un solo error en el log**. Está puesto en
-`all` con `KONG_TRACING_SAMPLING_RATE=1.0` (en producción se baja).
+**If traces stop showing up, check `KONG_TRACING_INSTRUMENTATIONS` first.**
+It is off by default: without it, the plugin has no spans to export and the
+`traces_endpoint` goes silent **without a single error in the log**. It is set to
+`all` with `KONG_TRACING_SAMPLING_RATE=1.0` (lowered in production).
 
-Al consultar en OpenSearch, `serviceName` y `service` son campos analizados: un
-`term` con `"glamour-kong"` devuelve cero. Usa `match`.
+When querying OpenSearch, `serviceName` and `service` are analyzed fields: a
+`term` with `"glamour-kong"` returns zero. Use `match`.
 
-## Los frontends — migrados
+## The frontends — migrated
 
-Los tres enrutan por el gateway. En los dos paneles el cambio está en el proxy
-de Vite (en dev las variables `VITE_*` no se usan); el storefront no tiene
-proxy, así que va por `.env.local`.
+All three route through the gateway. In the two panels the change is in Vite's
+proxy (in dev the `VITE_*` variables are not used); the storefront has no
+proxy, so it goes through `.env.local`.
 
-| Frontend | Dónde | Detalle |
+| Frontend | Where | Detail |
 |---|---|---|
-| admin-panel | `vite.config.js` + `.env` | `/api/main` y `/api/pos` → `:8000`; `/api/pos` reescribe a `/pos`. Se añadió un proxy `/uploads`. |
-| pos-frontend | `vite.config.js` | Igual, más `/main-assets`. El login por PIN depende de la regex pública del POS. |
-| storefront-next | `.env.local` | `NEXT_PUBLIC_API_URL` y `NEXT_PUBLIC_IMAGE_HOST` → `:8000`. Cubre navegador y SSR (`src/lib/env.js` cae a la pública si no hay `API_URL`). |
+| admin-panel | `vite.config.js` + `.env` | `/api/main` and `/api/pos` → `:8000`; `/api/pos` rewrites to `/pos`. A `/uploads` proxy was added. |
+| pos-frontend | `vite.config.js` | Same, plus `/main-assets`. The PIN login depends on the POS public regex. |
+| storefront-next | `.env.local` | `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_IMAGE_HOST` → `:8000`. Covers browser and SSR (`src/lib/env.js` falls back to the public one if there is no `API_URL`). |
 
-Revertir cualquiera es devolver su `target` / variable al puerto directo.
+Reverting any of them means putting its `target` / variable back to the direct port.
 
-**Ojo con `next.config.mjs`:** de `NEXT_PUBLIC_IMAGE_HOST` derivan tanto el
-`remotePattern` de `next/image` como el rewrite de `/uploads`, y ese fichero se
-evalúa **al arrancar**. Cambiar `.env.local` no basta: hay que reiniciar Next o
-las imágenes siguen saliendo por el puerto viejo y el optimizador responde 400.
+**Watch out for `next.config.mjs`:** both the `remotePattern` of `next/image` and the
+`/uploads` rewrite derive from `NEXT_PUBLIC_IMAGE_HOST`, and that file is
+evaluated **at startup**. Changing `.env.local` is not enough: you have to restart Next or
+the images keep going out through the old port and the optimizer answers 400.
 
-### Verificado de punta a punta
+### Verified end to end
 
-Además del smoke de rutas, se ejecutaron los dos flujos de escritura completos
-**a través del gateway**, con reverso:
+Besides the route smoke test, the two complete write flows were run
+**through the gateway**, with a reversal:
 
-- **Venta POS** — sesión de caja → venta (folio `POS-202609-00001`, 89 000) →
-  stock de sucursal-1 78 → 77 → kárdex registra "Venta POS" → anulación → stock
-  de vuelta a 78.
-- **Checkout online** — pedido creado (97 000, `pending`, sin reserva porque
-  `RESERVE_UNPAID_ONLINE` está desactivado) → cancelado.
+- **POS sale** — register session → sale (number `POS-202609-00001`, 89 000) →
+  stock of sucursal-1 78 → 77 → the stock ledger records "Venta POS" → void → stock
+  back to 78.
+- **Online checkout** — order created (97 000, `pending`, no reservation because
+  `RESERVE_UNPAID_ONLINE` is disabled) → cancelled.
 
-El stock quedó **idéntico al inicial**. Los registros de la venta anulada y del
-pedido cancelado permanecen, como debe ser: son inmutables, no se borran.
+The stock ended up **identical to the initial one**. The records of the voided sale and of the
+cancelled order remain, as they should: they are immutable, they are not deleted.
 
-No se pudo comprobar el correo del pedido: Mailpit no estaba levantado.
+The order e-mail could not be checked: Mailpit was not running.
 
-### Pagos con el mock de Wompi
+### Payments with the Wompi mock
 
-El webhook del mock entra **por el gateway**
+The mock's webhook comes in **through the gateway**
 (`WOMPI_MOCK_WEBHOOK_URL=http://host.docker.internal:8000/api/v1/payments/webhook`,
-en `ops/docker-compose.yml`), que es por donde llegaría el de Wompi real: la
-ruta es pública dentro del catch-all, y así el evento queda en las trazas y en
-el log de acceso. Antes apuntaba a `glamour-api:6010`, un contenedor que no
-existe porque el API corre nativo.
+in `ops/docker-compose.yml`), which is where the real Wompi one would arrive: the
+route is public inside the catch-all, and that way the event shows up in the traces and in
+the access log. It used to point to `glamour-api:6010`, a container that does not
+exist because the API runs natively.
 
-Flujo verificado de punta a punta, ambos caminos:
+Flow verified end to end, both paths:
 
-- **Aprobado** — pedido → `/payments/initiate` → aprobar en el mock → webhook
-  200 → pedido `pending → paid` con `paidAt` y `wompiTransactionId`, y stock
-  descontado (78 → 77). Al cancelarlo, `fulfillmentRestocked: true` y el stock
-  vuelve a 78.
-- **Rechazado** — mismo flujo con `/checkout/decline` → pedido `cancelled`, sin
-  `paidAt` y sin tocar el stock.
+- **Approved** — order → `/payments/initiate` → approve in the mock → webhook
+  200 → order `pending → paid` with `paidAt` and `wompiTransactionId`, and stock
+  deducted (78 → 77). When it is cancelled, `fulfillmentRestocked: true` and the stock
+  goes back to 78.
+- **Declined** — same flow with `/checkout/decline` → order `cancelled`, without
+  `paidAt` and without touching the stock.
 
-Para reproducirlo, la URL de checkout que devuelve `initiate` se convierte en la
-acción del usuario cambiando `/checkout?` por `/checkout/approve?` (o
+To reproduce it, the checkout URL that `initiate` returns becomes the
+user's action by changing `/checkout?` to `/checkout/approve?` (or
 `/checkout/decline?`).
 
-### Smoke de rutas
+### Route smoke test
 
-20 comprobaciones en verde: las páginas de la tienda (home, catálogo, kits,
-carrito, checkout, favoritos, blog, PDP real), el admin (dashboard, usuarios,
-ventas POS con el fallback de admin-token), la caja (operadores y sucursales sin
-token, login por PIN, perfil, búsqueda, sesión activa) y el corte de Kong ante
-un token ausente o adulterado.
+20 checks green: the store pages (home, catalog, kits,
+cart, checkout, favorites, blog, real PDP), the admin (dashboard, users,
+POS sales with the admin-token fallback), the register (operators and branches without
+a token, PIN login, profile, search, active session) and Kong's cutoff on
+a missing or tampered token.
 
-**Sin probar, a propósito:** crear una venta en el POS y completar un checkout.
-Ambas escriben en inventario y kárdex; quedan para una prueba manual.
+**Not tested, on purpose:** creating a sale in the POS and completing a checkout.
+Both write to inventory and the stock ledger; they are left for a manual test.
 
-## Llevarlo a producción
+## Taking it to production
 
-Nada de esto hace falta en dev: el compose trae defaults seguros y `.env.example`
-documenta las variables. Lo que hay que revisar antes de exponerlo:
+None of this is needed in dev: the compose ships safe defaults and `.env.example`
+documents the variables. What has to be reviewed before exposing it:
 
-1. **IPs reales.** `KONG_TRUSTED_IPS` con el rango del balanceador y solo
-   entonces `KONG_REAL_IP_HEADER=X-Forwarded-For`. Sin lo primero, el rate
-   limiting cuenta a todos bajo la IP del LB; con lo segundo pero sin lo
-   primero, cualquiera falsifica su origen y esquiva el límite.
-2. **El `iss` del consumidor.** En `kong.yml` es `http://localhost:9000/`, que
-   es el emisor de Authentik en dev. Con un dominio real hay que cambiarlo (y
-   volver a correr `sync-jwks.sh`), o todo endpoint protegido dará 401.
-3. **Muestreo de trazas.** `KONG_TRACING_SAMPLING_RATE=1.0` está bien en dev;
-   en producción es caro.
-4. **Admin API.** Ya escucha solo en loopback. En DB-less no puede cambiar la
-   config, pero sí revela rutas, plugins y la clave del consumidor.
-5. **HTTPS.** El proxy solo escucha en claro (`:8000`). Con TLS terminado en el
-   balanceador basta; si termina en Kong, hay que añadir el listener 8443 y sus
-   certificados.
-6. **Límites.** Los actuales están calibrados para desarrollo (catálogo
-   6000/min, checkout 30/min, login POS 60/min). Con IPs reales se pueden bajar
-   bastante.
+1. **Real IPs.** `KONG_TRUSTED_IPS` with the load balancer's range and only
+   then `KONG_REAL_IP_HEADER=X-Forwarded-For`. Without the first, rate
+   limiting counts everyone under the LB's IP; with the second but without the
+   first, anyone forges their origin and dodges the limit.
+2. **The consumer's `iss`.** In `kong.yml` it is `http://localhost:9000/`, which
+   is Authentik's issuer in dev. With a real domain it has to be changed (and
+   `sync-jwks.sh` run again), or every protected endpoint will return 401.
+3. **Trace sampling.** `KONG_TRACING_SAMPLING_RATE=1.0` is fine in dev;
+   in production it is expensive.
+4. **Admin API.** It already listens only on loopback. In DB-less it cannot change the
+   config, but it does reveal routes, plugins and the consumer's key.
+5. **HTTPS.** The proxy only listens in plain text (`:8000`). With TLS terminated at the
+   load balancer that is enough; if it terminates in Kong, the 8443 listener and its
+   certificates have to be added.
+6. **Limits.** The current ones are calibrated for development (catalog
+   6000/min, checkout 30/min, POS login 60/min). With real IPs they can be lowered
+   quite a bit.
 
 ## Gotchas
 
-**El rate limit por IP es efectivamente global en local.** El contador es
-`limit_by: ip`, pero el tráfico entra por `docker-proxy`, que hace SNAT: Kong ve
-`10.0.5.1` (el gateway del bridge) para todo lo que salga del host, así que todos
-los navegadores del equipo comparten los 600/min. En producción, detrás de un
-balanceador real, se arregla con:
+**The per-IP rate limit is effectively global locally.** The counter is
+`limit_by: ip`, but traffic comes in through `docker-proxy`, which does SNAT: Kong sees
+`10.0.5.1` (the bridge's gateway) for everything coming from the host, so all
+the machine's browsers share the 600/min. In production, behind a real
+load balancer, it is fixed with:
 
 ```
 KONG_TRUSTED_IPS=<cidr del balanceador>
 KONG_REAL_IP_HEADER=X-Forwarded-For
 ```
 
-**El límite del gateway no sustituye a los del backend.** Los finos siguen en Go
-—login por PIN 0.2/s por IP+usuario, checkout 1/s, pagos 2/s— porque son por
-usuario y leen el body, algo que Kong no puede replicar. Los 600/min son un techo
-contra scraping, no una defensa de credenciales.
+**The gateway's limit does not replace the backend's.** The fine-grained ones stay in Go
+—PIN login 0.2/s per IP+user, checkout 1/s, payments 2/s— because they are per
+user and read the body, something Kong cannot replicate. The 600/min is a ceiling
+against scraping, not a credentials defense.
 
-**`strip_path` quita todo el prefijo que casó, no solo `/pos`.** Con paths
-literales y `strip_path: true`, `/pos/auth/operators` llegaba al backend como
-`/` y devolvía 404. Por eso las rutas públicas del POS van como regex con
-captura y es `request-transformer` quien reconstruye la URI. Cualquier ruta nueva
-bajo `/pos` que necesite ser pública tiene que seguir ese mismo patrón.
+**`strip_path` removes the whole matched prefix, not just `/pos`.** With literal
+paths and `strip_path: true`, `/pos/auth/operators` reached the backend as
+`/` and returned 404. That is why the POS public routes are regexes with a
+capture and `request-transformer` is what rebuilds the URI. Any new route
+under `/pos` that needs to be public has to follow that same pattern.
 
-**El SSE de inventario no funciona, y no es cosa del gateway.**
-`response_buffering: false` está puesto en `api-inventory-events`, que es lo que
-Kong necesita para no retener el stream. Pero al probarlo con un cambio de stock
-real, `/api/v1/inventory/events` **no emite nada — ni el handshake
-`event: connected`, ni las cabeceras— tampoco en acceso directo a `:6010`**. El
-sospechoso es `app.Use(compress.New())` (`cmd/api/main.go:235`), global e
-incompatible con el `SetBodyStreamWriter` del handler. Es un bug preexistente
-del backend: hasta arreglarlo, la config de Kong para SSE no se puede validar de
-verdad.
+**The inventory SSE does not work, and it is not the gateway's fault.**
+`response_buffering: false` is set on `api-inventory-events`, which is what
+Kong needs in order not to hold back the stream. But when testing it with a real stock change,
+`/api/v1/inventory/events` **emits nothing — neither the
+`event: connected` handshake, nor the headers— not even with direct access to `:6010`**. The
+suspect is `app.Use(compress.New())` (`cmd/api/main.go:235`), global and
+incompatible with the handler's `SetBodyStreamWriter`. It is a pre-existing bug
+in the backend: until it is fixed, Kong's SSE config cannot really be validated.
 
-**El CORS del gateway tiene que listar TODAS las cabeceras propias.** Los tres
-frontends añaden `X-Request-Id` y `X-Session-Id` en cada petición (interceptores
-de axios/fetch, para correlacionar con los logs de cliente) y `Idempotency-Key`
-en el checkout. Si falta una en `config.headers` del plugin `cors`, el navegador
-tumba el **preflight** y la petición no llega a salir: la tienda se queda sin
-catálogo, banners ni categorías, con `Request header field ... is not allowed`.
+**The gateway's CORS has to list ALL the custom headers.** The three
+frontends add `X-Request-Id` and `X-Session-Id` to every request (axios/fetch
+interceptors, to correlate with the client logs) and `Idempotency-Key`
+in the checkout. If one is missing from `config.headers` of the `cors` plugin, the browser
+kills the **preflight** and the request never goes out: the store is left without
+catalog, banners or categories, with `Request header field ... is not allowed`.
 
-Se coló en la migración porque **`curl` no dispara preflight**: todas las
-pruebas de línea de comandos pasaban en verde mientras el navegador estaba roto.
-Al añadir una cabecera propia en cualquier frontend, hay que añadirla aquí.
-Para probarlo sin navegador, un `OPTIONS` con `Origin` y
+It slipped through in the migration because **`curl` does not trigger a preflight**: all the
+command-line tests passed green while the browser was broken.
+When adding a custom header in any frontend, it has to be added here.
+To test it without a browser, an `OPTIONS` with `Origin` and
 `Access-Control-Request-Headers`.
 
-**El backend construía URLs con el host sin puerto.** `hero_slide_handler.go` y
-`banner_handler.go` componen la URL absoluta de sus imágenes con `c.BaseURL()`,
-que Fiber resuelve desde `X-Forwarded-Host` — y Kong la emite **sin** el puerto
-(lo manda aparte en `X-Forwarded-Port`). A través del gateway salían como
-`http://localhost/uploads/...` y `next/image` las rechazaba por hostname no
-configurado. Se arregló en el backend (`internal/handler/api/baseurl.go`), no en
-Kong: **Kong repone sus cabeceras `X-Forwarded-*` después de ejecutar los
-plugins**, así que ni `request-transformer` ni `preserve_host` lo corrigen
-(ambos se probaron). Si aparece otro sitio que use `c.BaseURL()`, usar
+**The backend built URLs with the host without the port.** `hero_slide_handler.go` and
+`banner_handler.go` compose the absolute URL of their images with `c.BaseURL()`,
+which Fiber resolves from `X-Forwarded-Host` — and Kong emits it **without** the port
+(it sends it separately in `X-Forwarded-Port`). Through the gateway they came out as
+`http://localhost/uploads/...` and `next/image` rejected them for an unconfigured
+hostname. It was fixed in the backend (`internal/handler/api/baseurl.go`), not in
+Kong: **Kong restores its `X-Forwarded-*` headers after running the
+plugins**, so neither `request-transformer` nor `preserve_host` fixes it
+(both were tried). If another place that uses `c.BaseURL()` shows up, use
 `publicBaseURL(c)`.
 
-**Los parámetros de reintento de `http-log` viven en `queue`.** Puestos en la
-raíz del config, Kong los rechaza como `unknown field` y **no arranca** (el
-contenedor queda `unhealthy` y el gateway entero deja de servir). El antiguo
-`retry_count` quedó obsoleto en 3.x y avisaba en cada request.
+**`http-log`'s retry parameters live in `queue`.** Placed at the
+root of the config, Kong rejects them as `unknown field` and **does not start** (the
+container stays `unhealthy` and the whole gateway stops serving). The old
+`retry_count` became obsolete in 3.x and warned on every request.
 
-**Redis db 3.** El rate limiting usa la base 3 para no mezclar sus llaves con las
-de Asynq (base 0). Si Redis cae, `fault_tolerant: true` deja pasar el tráfico en
-vez de tumbar la API.
+**Redis db 3.** Rate limiting uses database 3 so its keys do not mix with
+Asynq's (database 0). If Redis goes down, `fault_tolerant: true` lets traffic through
+instead of taking down the API.

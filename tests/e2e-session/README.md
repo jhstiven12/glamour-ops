@@ -1,9 +1,9 @@
-# Prueba de sesión en navegador
+# Browser session test
 
-Login real por Authentik (tienda y admin), renovación automática del token,
-llamadas a la API con el token original ya vencido, logout con revocación y
-reportes de CSP. Usa el Chrome del sistema (`/usr/sbin/google-chrome`) en
-headless; las credenciales salen de `auth-poc/.poc-secrets.env`.
+Real login through Authentik (store and admin), automatic token renewal,
+API calls with the original token already expired, logout with revocation and
+CSP reports. It uses the system Chrome (`/usr/sbin/google-chrome`) in
+headless mode; the credentials come from `auth-poc/.poc-secrets.env`.
 
 ```bash
 cd ops/tests/e2e-session && npm install
@@ -11,8 +11,8 @@ node session.js tienda
 node session.js admin
 ```
 
-Para ver la renovación sin esperar 10 min, bajar temporalmente la vida del
-access token en Authentik y restaurarla después:
+To see the renewal without waiting 10 min, temporarily lower the
+access token lifetime in Authentik and restore it afterwards:
 
 ```bash
 docker exec authpoc-server ak shell -c "from authentik.providers.oauth2.models import OAuth2Provider as P
@@ -21,16 +21,16 @@ for n in ['glamour-store','glamour-admin-panel']:
 # … correr la prueba … y volver a minutes=10
 ```
 
-Qué debe salir: `automatic renewal: yes`, `session alive` con 0 401,
-`revocations in Authentik=2` al cerrar sesión, 0 errores y 0 reportes CSP.
+What should come out: `automatic renewal: yes`, `session alive` with 0 401s,
+`revocations in Authentik=2` on logout, 0 errors and 0 CSP reports.
 
-## Caídas de sesión del admin (`resilience.js`)
+## Admin session failures (`resilience.js`)
 
-Cada escenario entra de cero y comprueba si la sesión sobrevive a un evento
-real: recargar, reabrir el navegador con la sesión guardada, otra pestaña, un
-502 o un corte de red en `/auth/me`, la red caída justo al renovar (también en
-la renovación automática), dos pestañas renovando a la vez y el aviso de
-«guardar el inicio de sesión». De control, un refresh revocado debe cerrarla.
+Each scenario logs in from scratch and checks whether the session survives a real
+event: reloading, reopening the browser with the saved session, another tab, a
+502 or a network cut on `/auth/me`, the network going down right while renewing (also during
+the automatic renewal), two tabs renewing at the same time and the
+«guardar el inicio de sesión» (save the login) prompt. As a control, a revoked refresh must close it.
 
 ```bash
 cd ops/tests/e2e-session && npm install
@@ -38,82 +38,82 @@ node resilience.js                   # ~3 min, 12 escenarios
 node resilience.js dos_pestanas_renuevan # uno solo
 ```
 
-Todo debe salir en GREEN. El de dos pestañas informa cuántos canjes del refresh
-hubo: debe ser 1 (con 2, Authentik rechaza el segundo con invalid_grant).
+Everything must come out GREEN. The two-tab one reports how many refresh exchanges
+there were: it must be 1 (with 2, Authentik rejects the second one with invalid_grant).
 
-## Caídas de sesión de la tienda (`resilience-store.js`)
+## Store session failures (`resilience-store.js`)
 
-Lo mismo para el cliente de la tienda (:3000), con sus escenarios propios:
-reabrir el navegador u otra pestaña con el token vencido, volver de la
-suspensión, la red caída al renovar, un 401 de la API (no debe pasar por
-/login), dos pestañas renovando, cerrar sesión en una pestaña (se cierran
-todas) y una sesión guardada por la versión anterior en sessionStorage.
+The same for the store customer (:3000), with its own scenarios:
+reopening the browser or another tab with the expired token, coming back from
+suspend, the network down while renewing, a 401 from the API (it must not go through
+/login), two tabs renewing, logging out in one tab (all of them
+close) and a session saved by the previous version in sessionStorage.
 
 ```bash
 node resilience-store.js             # ~3 min, 10 escenarios
 ```
 
 
-## Redirecciones de sesión (`redirects.js`)
+## Session redirects (`redirects.js`)
 
-Comprueba a dónde manda cada salto de sesión, con login real por Authentik:
+Checks where each session hop sends you, with a real login through Authentik:
 
-- un enlace directo sin sesión vuelve a esa página tras entrar, tanto en el admin (`/admin/productos?q=…`) como en la tienda (`/cuenta/pedidos`, o el carrito desde «Iniciar sesión»);
-- cerrar sesión deja en el login del panel o en el inicio de la tienda, y volver a entrar **pide la contraseña**;
-- el enlace «Punto de Venta» del admin y «Administración» de la tienda llevan a la otra app y no a una ruta inexistente;
-- «Ir al portal de identidad» (cambiar contraseña) abre una página que existe.
+- a direct link without a session comes back to that page after logging in, both in the admin (`/admin/productos?q=…`) and in the store (`/cuenta/pedidos`, or the cart from «Iniciar sesión»);
+- logging out leaves you on the panel login or on the store home, and logging back in **asks for the password**;
+- the admin's «Punto de Venta» link and the store's «Administración» link lead to the other app and not to a nonexistent route;
+- «Ir al portal de identidad» (change password) opens a page that exists.
 
 ```bash
 node redirects.js                           # los 9 escenarios (~1,5 min)
 node redirects.js tienda_cerrar_sesion      # uno
 ```
 
-El cierre de sesión depende de los flujos `glamour-cierre-admin` y
-`glamour-cierre-tienda` de Authentik. Authentik 2025.10 ignora
-`post_logout_redirect_uri`, así que esos flujos cierran su sesión y redirigen.
-Los crean `auth-poc/bootstrap.py` (desarrollo) y
-`ops/produccion/authentik/configure_authentik.py` (paso 9 de `install.sh`).
+Logout depends on the Authentik flows `glamour-cierre-admin` and
+`glamour-cierre-tienda`. Authentik 2025.10 ignores
+`post_logout_redirect_uri`, so those flows close their session and redirect.
+They are created by `auth-poc/bootstrap.py` (development) and
+`ops/produccion/authentik/configure_authentik.py` (step 9 of `install.sh`).
 
-## Nada horneado apunta a localhost (`../no-localhost.sh`)
+## Nothing baked in points to localhost (`../no-localhost.sh`)
 
-Construye admin, POS y tienda con los args del compose de producción y sin
-los `.env` locales, y lista toda URL a `localhost` o `127.0.0.1` que quede en
-lo que descarga el navegador. Se exceptúa el agente de impresión, que sí corre
-en el equipo de la caja. Desde la raíz de GLAMOUR:
+Builds admin, POS and store with the production compose args and without
+the local `.env` files, and lists every URL to `localhost` or `127.0.0.1` left in
+what the browser downloads. The print agent is exempt, since it does run
+on the register's computer. From the GLAMOUR root:
 
 ```bash
 ops/tests/no-localhost.sh              # ~3 min; sale 1 si algo apunta a localhost
 ```
 
-## Gestores de contraseñas (`credentials.js`)
+## Password managers (`credentials.js`)
 
-Google, Apple y el gestor del navegador no guardaban ni rellenaban el login: el formulario de Authentik vivía en shadow DOM, que los gestores del celular no ven, y el correo y la contraseña iban en dos pantallas. Ahora:
+Google, Apple and the browser's manager neither saved nor filled in the login: the Authentik form lived in shadow DOM, which phone managers cannot see, and the e-mail and the password were on two screens. Now:
 
-- los flujos de Authentik tienen el **modo compatibilidad**: sin shadow DOM, porque se carga ShadyDOM;
-- la identificación lleva la contraseña en la misma pantalla y **«Recuérdame en este dispositivo»**.
+- the Authentik flows have **compatibility mode**: no shadow DOM, because ShadyDOM is loaded;
+- the identification stage carries the password on the same screen and **«Recuérdame en este dispositivo»** (remember me on this device).
 
 ```bash
 node credentials.js      # ~10 s
 ```
 
-Comprueba lo que esos gestores necesitan, leyendo el DOM real por CDP:
+It checks what those managers need, reading the real DOM via CDP:
 
-- correo (`uidField`) y contraseña en el mismo `<form>`, fuera de shadow DOM y con `autocomplete="current-password"`;
-- tras entrar con «Recuérdame» y cerrar sesión, el login ya trae el correo.
+- e-mail (`uidField`) and password in the same `<form>`, outside shadow DOM and with `autocomplete="current-password"`;
+- after logging in with remember-me checked and logging out, the login already has the e-mail filled in.
 
-El aviso de «guardar contraseña» no sale en un navegador automatizado: eso se confirma en un teléfono.
+The browser's "save password" prompt does not show up in an automated browser: that is confirmed on a phone.
 
-**GOTCHA:** con ShadyDOM, `document.querySelector` no encuentra los campos. ShadyDOM lo parchea para esconder los «shadow roots» emulados. Hay que usar CDP o los localizadores de Playwright.
+**GOTCHA:** with ShadyDOM, `document.querySelector` does not find the fields. ShadyDOM patches it to hide the emulated "shadow roots". You have to use CDP or Playwright locators.
 
-`authentik.js` (`completeLogin`) completa el login para todas estas pruebas, en uno o dos pasos.
+`authentik.js` (`completeLogin`) completes the login for all these tests, in one or two steps.
 
-## Cargues masivos (`bulk-imports.js`)
+## Bulk imports (`bulk-imports.js`)
 
-Login real y los dos cargues hasta la **vista previa**, sin importar ni
-legalizar: productos (nuevo / actualiza / error, destino obligatorio del stock
-inicial, stock de un existente que no se aplica) y Entradas de Mercancía
-(operación obligatoria, «queda en» por fila). Al final compara los conteos de
-Mongo: no debe cambiar ningún documento.
+Real login and both imports up to the **preview**, without importing or
+posting: products (new / updates / error, mandatory target of the opening
+stock, stock of an existing product that is not applied) and «Entradas de Mercancía» (goods receipts)
+(mandatory operation, «queda en» (ends up at) per row). At the end it compares the
+Mongo counts: no document must change.
 
 ```bash
 node bulk-imports.js # debe terminar en GREEN

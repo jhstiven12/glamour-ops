@@ -1,10 +1,10 @@
-# Despliegue a producción de GLAMOUR 1.0 — traspaso al agente instalador
+# GLAMOUR 1.0 production deployment — handover to the installing agent
 
-> **Para el agente que instala:** este documento es tu guía completa. Síguelo en orden. El script `install.sh` hace el trabajo pesado; tu tarea es preparar el servidor, ejecutarlo, verificar cada paso y entregar. Si algo no coincide con lo descrito aquí, **detente y avisa** en vez de improvisar.
+> **For the installing agent:** this document is your complete guide. Follow it in order. The `install.sh` script does the heavy lifting; your job is to prepare the server, run it, verify every step and hand over. If anything does not match what is described here, **stop and report it** instead of improvising.
 
-## 1. Qué se instala
+## 1. What gets installed
 
-Servidor **Ubuntu 22.04/24.04 (x86_64 o arm64)** u **Oracle Linux Server 9.8 o posterior**. Oracle Linux x86_64 instala MongoDB nativo con RHCK; Oracle Linux ARM64 usa temporalmente la imagen oficial `mongo:8.0` con volumen persistente. MongoDB no certifica Oracle Linux ARM64 ni UEK, así que esta combinación es un workaround temporal. Se recomienda 1 CPU y 6 GB de RAM. Sirven Oracle Cloud, AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo, Vultr o un servidor propio. Sin dominio propio (se usa `sslip.io`), sin pagos en línea y sin correo por ahora. La base de datos queda **vacía**, con el admin base.
+An **Ubuntu 22.04/24.04 (x86_64 or arm64)** or **Oracle Linux Server 9.8 or later** server. Oracle Linux x86_64 installs native MongoDB with RHCK; Oracle Linux ARM64 temporarily uses the official `mongo:8.0` image with a persistent volume. MongoDB does not certify Oracle Linux ARM64 nor UEK, so this combination is a temporary workaround. 1 CPU and 6 GB of RAM are recommended. Oracle Cloud, AWS, Google Cloud, Azure, DigitalOcean, Hetzner, Contabo, Vultr or your own server all work. No custom domain (`sslip.io` is used), no online payments and no e-mail for now. The database stays **empty**, with the base admin.
 
 ```
 Internet ──► 80/443 ─► Caddy (HTTPS automático, Let's Encrypt)
@@ -18,57 +18,57 @@ Internet ──► 80/443 ─► Caddy (HTTPS automático, Let's Encrypt)
                                                                          └─ uploads/ (fotos)
 ```
 
-- `<dominio>` = `<ip-con-guiones>.sslip.io`. Por ejemplo, con la IP `129.146.1.2` queda `tienda.129-146-1-2.sslip.io`.
-- Solo Caddy publica puertos (80/443). Kong, las APIs, Authentik, Mongo, Redis y Meili no son alcanzables desde internet.
-- **Fuera de producción:** Mailpit, los simulados de Wompi y MercadoPago, Asynqmon y la observabilidad (OpenSearch/Vector). La API arranca con `PAGOS_ONLINE=false` y `CORREO=false`.
+- `<dominio>` = `<ip-con-guiones>.sslip.io`. For example, with the IP `129.146.1.2` it becomes `tienda.129-146-1-2.sslip.io`.
+- Only Caddy publishes ports (80/443). Kong, the APIs, Authentik, Mongo, Redis and Meili cannot be reached from the internet.
+- **Left out of production:** Mailpit, the Wompi and MercadoPago mocks, Asynqmon and observability (OpenSearch/Vector). The API starts with `PAGOS_ONLINE=false` and `CORREO=false`.
 
-### Presupuesto de memoria
+### Memory budget
 
-| Servicio | Límite | Uso típico en reposo |
+| Service | Limit | Typical idle usage |
 |---|---|---|
-| MongoDB | caché 0,4 GB | ~500–700 MB |
+| MongoDB | 0.4 GB cache | ~500–700 MB |
 | Authentik server / worker / Postgres | 700 / 450 / 256 MB | ~440 / 300 / 90 MB |
-| Meilisearch | 400 MB | ~60 MB vacío |
+| Meilisearch | 400 MB | ~60 MB empty |
 | Kong | 300 MB | ~150 MB |
-| glamour-api / glamour-pos | 256 MB c/u | ~40 MB c/u |
+| glamour-api / glamour-pos | 256 MB each | ~40 MB each |
 | storefront | 384 MB | ~120 MB |
-| Redis, Caddy, admin, POS | 200 / 128 / 64 / 64 MB | pequeños |
+| Redis, Caddy, admin, POS | 200 / 128 / 64 / 64 MB | small |
 
-Total de límites: ~4,2 GB, con 3 GB de swap como colchón (`swappiness=10`). Las cifras de Authentik son medidas en el ensayo; las demás son estimaciones.
+Total of the limits: ~4.2 GB, with 3 GB of swap as a cushion (`swappiness=10`). The Authentik figures were measured in the rehearsal; the rest are estimates.
 
-## 2. Antes de empezar (lo hace la persona dueña, no el agente)
+## 2. Before starting (done by the owner, not by the agent)
 
-1. **Servidor** en el proveedor que se prefiera:
-   - **Ubuntu 22.04/24.04** o **Oracle Linux Server 9.8+**.
-   - Ubuntu admite **x86_64 o arm64**. Oracle Linux x86_64 requiere **RHCK (Red Hat Compatible Kernel)**. Oracle Linux ARM64 usa el contenedor oficial `mongo:8.0` como workaround temporal; MongoDB no certifica Oracle Linux ARM64 ni UEK.
-   - Desde **1 CPU**.
-   - **6 GB de RAM** recomendados. Con 4 GB funciona, pero ajustado; con menos, el script se detiene.
-   - Disco de **50 GB** o más (mínimo 20 GB libres).
-   - IP pública fija.
-2. **Firewall del proveedor**, si tiene uno en su panel: permitir **TCP 80** y **TCP 443** desde cualquier origen, además de SSH 22. El script configura el firewall del host (`firewalld` en Oracle Linux; `ufw` o `iptables` en Ubuntu), pero no puede cambiar las reglas del panel.
+1. **Server** at the provider of your choice:
+   - **Ubuntu 22.04/24.04** or **Oracle Linux Server 9.8+**.
+   - Ubuntu supports **x86_64 or arm64**. Oracle Linux x86_64 requires **RHCK (Red Hat Compatible Kernel)**. Oracle Linux ARM64 uses the official `mongo:8.0` container as a temporary workaround; MongoDB does not certify Oracle Linux ARM64 nor UEK.
+   - From **1 CPU**.
+   - **6 GB of RAM** recommended. With 4 GB it works, but tight; with less, the script stops.
+   - A disk of **50 GB** or more (at least 20 GB free).
+   - A fixed public IP.
+2. **Provider firewall**, if it has one in its panel: allow **TCP 80** and **TCP 443** from any source, plus SSH 22. The script configures the host firewall (`firewalld` on Oracle Linux; `ufw` or `iptables` on Ubuntu), but it cannot change the panel's rules.
 
-   | Proveedor | Dónde se abre |
+   | Provider | Where it is opened |
    |---|---|
-   | Oracle Cloud | Security List (o NSG) de la subred: reglas de ingreso 80 y 443 |
-   | AWS (EC2/Lightsail) | Security Group de la instancia (en Lightsail: pestaña *Networking*) |
-   | Google Cloud | Casillas *Permitir tráfico HTTP/HTTPS* de la VM, o una regla de firewall de VPC |
-   | Azure | Network Security Group de la VM |
-   | DigitalOcean / Hetzner / Vultr | Solo si se creó un *Cloud Firewall*; si no, nada |
-   | Contabo / servidor propio | Normalmente nada; si hay router o NAT, reenviar 80 y 443 al servidor |
+   | Oracle Cloud | The subnet's Security List (or NSG): ingress rules 80 and 443 |
+   | AWS (EC2/Lightsail) | The instance's Security Group (in Lightsail: the *Networking* tab) |
+   | Google Cloud | The VM's *Allow HTTP/HTTPS traffic* checkboxes, or a VPC firewall rule |
+   | Azure | The VM's Network Security Group |
+   | DigitalOcean / Hetzner / Vultr | Only if a *Cloud Firewall* was created; otherwise nothing |
+   | Contabo / own server | Usually nothing; if there is a router or NAT, forward 80 and 443 to the server |
 
-3. **Acceso SSH** para el agente, con un usuario con sudo: normalmente `opc` en Oracle Linux de OCI, `ubuntu` en Ubuntu y `root` en algunas imágenes de DigitalOcean/Hetzner.
-4. **Token de GitHub de solo lectura** (*fine-grained*, permiso *Contents: Read*) para los repos privados `glamour-api`, `glamour-storefront`, `glamour-admin`, `glamour-pos` y `glamour-ops`.
-5. **Datos del admin base:** correo real y, opcionalmente, nombre y usuario. La IP pública se detecta sola si se deja vacía en `datos.env`.
+3. **SSH access** for the agent, with a sudo user: usually `opc` on OCI's Oracle Linux, `ubuntu` on Ubuntu and `root` on some DigitalOcean/Hetzner images.
+4. **Read-only GitHub token** (*fine-grained*, *Contents: Read* permission) for the private repos `glamour-api`, `glamour-storefront`, `glamour-admin`, `glamour-pos` and `glamour-ops`.
+5. **Base admin data:** a real e-mail and, optionally, name and username. The public IP is detected automatically if left empty in `datos.env`.
 
-### Versión a instalar
+### Version to install
 
-El servidor instala **lo que está en GitHub**, no lo que haya en el computador de desarrollo. La API usa **`v1.15.0-stable`**; el admin, **`v1.14.1-stable`**; el POS, **`v1.6.1-stable`**; la tienda, **`v1.4.0-stable`**. `.env.prod.example` fija estas referencias.
+The server installs **what is on GitHub**, not what is on the development computer. The API uses **`v1.15.0-stable`**; the admin, **`v1.14.1-stable`**; the POS, **`v1.6.1-stable`**; the store, **`v1.4.0-stable`**. `.env.prod.example` pins these references.
 
-- `glamour-ops`, donde vive este instalador, va en **`v1.18.1-stable`**. Se usa con `git -C ops checkout v1.18.1-stable` después de clonarlo (§3).
-- Si más adelante se quiere desplegar otra versión, basta cambiar las `REF_*` de `datos.env`.
-- La API necesita los interruptores `PAGOS_ONLINE`/`CORREO`, incluidos desde `v1.0.0-stable`. Sin ellos no arranca en producción, porque exige Wompi y SMTP.
+- `glamour-ops`, where this installer lives, is at **`v1.18.1-stable`**. It is used with `git -C ops checkout v1.18.1-stable` after cloning it (§3).
+- If another version is to be deployed later, changing the `REF_*` in `datos.env` is enough.
+- The API needs the `PAGOS_ONLINE`/`CORREO` switches, included since `v1.0.0-stable`. Without them it does not start in production, because it requires Wompi and SMTP.
 
-## 3. Instalación paso a paso (agente)
+## 3. Step-by-step installation (agent)
 
 ```bash
 # En el servidor, como el usuario con sudo
@@ -87,61 +87,61 @@ sudo -E ./install.sh --lista     # ver los 14 pasos
 sudo -E ./install.sh             # -E conserva GITHUB_TOKEN para el paso 5
 ```
 
-La instalación completa tarda de **35 a 50 minutos**; la mayor parte es la compilación del paso 11 con 1 CPU; con 2 o más CPU tarda menos. El progreso detallado queda en `/var/log/glamour-instalacion.log`. Si un paso falla, el script dice cuál es; tras corregir la causa, se retoma con `sudo -E ./install.sh --desde N`. Todos los pasos se pueden repetir sin romper nada: no duplican usuarios ni cambian contraseñas.
+The full installation takes **35 to 50 minutes**; most of it is the build in step 11 with 1 CPU; with 2 or more CPUs it takes less. The detailed progress goes to `/var/log/glamour-instalacion.log`. If a step fails, the script says which one; after fixing the cause, resume with `sudo -E ./install.sh --desde N`. Every step can be repeated without breaking anything: they neither duplicate users nor change passwords.
 
-| Paso | Qué hace | Qué verificar |
+| Step | What it does | What to verify |
 |---|---|---|
-| 1 | Requisitos (SO, kernel compatible, arquitectura, RAM, disco), proveedor detectado, IP pública y lectura de `datos.env` | Imprime el dominio base |
-| 2 | Paquetes base, swap de 3 GB, `swappiness`, zona `America/Bogota`, parches automáticos | `swapon --show` |
-| 3 | Firewall del host: `firewalld` en Oracle Linux, `ufw` o iptables en Ubuntu; abre 80/443 y limita MongoDB a Docker | Revisa `sudo firewall-cmd --list-all` en Oracle Linux |
-| 4 | Docker Engine y Compose v2, con rotación de logs | `docker compose version` |
-| 5 | Clona los repos como hermanos de `ops/`, en las `REF_*` | Muestra el hash de cada uno |
-| 6 | MongoDB nativo en Ubuntu/Oracle x86_64 o imagen oficial `mongo:8.0` en Oracle Linux ARM64; replica set `rs0`, autenticación y keyFile | "base glamour: 0 colecciones" |
-| 7 | Genera todos los secretos (`ops/produccion/.env`) y `/root/glamour-credenciales.txt` | Permisos `600` |
-| 8 | Levanta Authentik y espera a que esté sano (2 a 5 min la primera vez) | — |
-| 9 | Configura Authentik: apps, grupos, marca, registro de clientes, **solo el admin base** (se omite, aquí y en el paso 12, si ya hay otros administradores y la persona dueña lo borró) y las 2 cuentas de servicio | "cuentas de servicio: …" |
-| 10 | Levanta Caddy y espera el certificado HTTPS de `auth.<dominio>` | Si se queda esperando, ver §9 |
-| 11 | Genera el `kong.yml` de producción, sincroniza las claves JWKS, compila las 4 imágenes **una por una** y levanta todo | Los contenedores quedan *healthy* |
-| 12 | MongoDB: documento del admin base y de la identidad técnica del POS; reindexa Meili | — |
-| 13 | Timer de claves JWKS (cada 15 min) y respaldo diario a las 03:00 (hace uno de inmediato) | `systemctl list-timers \| grep glamour` |
-| 14 | Verificación: URLs, conteo de usuarios, puertos expuestos y memoria | Termina con "✓ GLAMOUR in production." |
+| 1 | Requirements (OS, compatible kernel, architecture, RAM, disk), detected provider, public IP and reading of `datos.env` | It prints the base domain |
+| 2 | Base packages, 3 GB swap, `swappiness`, `America/Bogota` time zone, automatic patches | `swapon --show` |
+| 3 | Host firewall: `firewalld` on Oracle Linux, `ufw` or iptables on Ubuntu; opens 80/443 and limits MongoDB to Docker | Check `sudo firewall-cmd --list-all` on Oracle Linux |
+| 4 | Docker Engine and Compose v2, with log rotation | `docker compose version` |
+| 5 | Clones the repos as siblings of `ops/`, at the `REF_*` | Shows the hash of each one |
+| 6 | Native MongoDB on Ubuntu/Oracle x86_64 or the official `mongo:8.0` image on Oracle Linux ARM64; `rs0` replica set, authentication and keyFile | "glamour database: 0 collections" |
+| 7 | Generates all the secrets (`ops/produccion/.env`) and `/root/glamour-credenciales.txt` | Permissions `600` |
+| 8 | Starts Authentik and waits until it is healthy (2 to 5 min the first time) | — |
+| 9 | Configures Authentik: apps, groups, brand, customer sign-up, **only the base admin** (skipped, here and in step 12, if there are other administrators already and the owner deleted it) and the 2 service accounts | "service accounts: …" |
+| 10 | Starts Caddy and waits for the HTTPS certificate of `auth.<dominio>` | If it keeps waiting, see §9 |
+| 11 | Generates the production `kong.yml`, syncs the JWKS keys, builds the 4 images **one by one** and starts everything | The containers end up *healthy* |
+| 12 | MongoDB: document of the base admin and of the POS technical identity; reindexes Meili | — |
+| 13 | JWKS keys timer (every 15 min) and daily backup at 03:00 (it takes one right away) | `systemctl list-timers \| grep glamour` |
+| 14 | Verification: URLs, user count, exposed ports and memory | Ends with "✓ GLAMOUR in production." |
 
-### Qué queda en la base de datos
+### What is left in the database
 
-- `users`: **1 persona** (el admin base, `role: admin`, `externalId` igual a su usuario) y **1 identidad técnica** (`svc-pos-backend@glamour.internal`). La identidad técnica no es una persona y no inicia sesión: es el `sub` del token con que el backend del POS consulta el catálogo a la API. Sin ella el POS no funciona.
-- Nada más: sin productos, sucursales, cajeros, ventas, pedidos ni cupones.
-- En Authentik: `akadmin` (superusuario de mantenimiento), el admin base y las cuentas de servicio `glamour-consulta-identidades` y `glamour-pos-provisioner`.
+- `users`: **1 person** (the base admin, `role: admin`, `externalId` equal to its username) and **1 technical identity** (`svc-pos-backend@glamour.internal`). The technical identity is not a person and does not log in: it is the `sub` of the token with which the POS backend queries the catalog from the API. Without it the POS does not work.
+- Nothing else: no products, branches, cashiers, sales, orders nor coupons.
+- In Authentik: `akadmin` (maintenance superuser), the base admin and the service accounts `glamour-consulta-identidades` and `glamour-pos-provisioner`.
 
-**Nunca ejecutes** `go run ./cmd/seed-data`, `seed_demo_data.py`, `seed_test_banks.py`, `auth-poc/bootstrap.py` ni `provision_cashiers.py` en producción: crean datos y usuarios de prueba.
+**Never run** `go run ./cmd/seed-data`, `seed_demo_data.py`, `seed_test_banks.py`, `auth-poc/bootstrap.py` nor `provision_cashiers.py` in production: they create test data and users.
 
-## 4. Verificación manual (antes de entregar)
+## 4. Manual verification (before handing over)
 
-- [ ] `sudo ./install.sh --solo 14` termina en verde.
-- [ ] Desde un computador externo: `https://tienda.<dominio>`, `https://admin.<dominio>` y `https://pos.<dominio>` cargan con candado válido.
-- [ ] Desde fuera, `nmap -Pn <IP>` solo muestra 22, 80 y 443.
-- [ ] `docker stats --no-stream`: ningún contenedor cerca de su límite, y `free -m` con más de 1 GB disponible.
-- [ ] `sudo reboot`: a los 3 minutos todo vuelve solo (`docker ps` sano; MongoDB nativo activo o contenedor `glamour-mongodb` activo).
-- [ ] Existe un respaldo en `/var/backups/glamour/<fecha>/` con `SHA256SUMS`.
-- [ ] Contraseñas guardadas: en un Android (Chrome) y en un iPhone (Safari), entrar a `https://tienda.<dominio>` o `https://admin.<dominio>`.
-  - El teléfono debe ofrecer guardar la contraseña, y al volver tras cerrar sesión debe ofrecer rellenarla.
-  - Con «Recuérdame en este dispositivo», el correo debe venir escrito.
-  - Esto lo dan el modo compatibilidad y la contraseña en la misma pantalla del paso 9.
-- [ ] Redirecciones: en el admin, «Punto de Venta» abre `https://pos.<dominio>`. Cerrar sesión en el admin vuelve a `https://admin.<dominio>/admin/login`, y en la tienda a `https://tienda.<dominio>/`. Al volver a entrar, Authentik pide la contraseña. Esto lo hacen los flujos `glamour-cierre-*` del paso 9.
+- [ ] `sudo ./install.sh --solo 14` ends in green.
+- [ ] From an external computer: `https://tienda.<dominio>`, `https://admin.<dominio>` and `https://pos.<dominio>` load with a valid padlock.
+- [ ] From outside, `nmap -Pn <IP>` only shows 22, 80 and 443.
+- [ ] `docker stats --no-stream`: no container close to its limit, and `free -m` with more than 1 GB available.
+- [ ] `sudo reboot`: after 3 minutes everything comes back by itself (`docker ps` healthy; native MongoDB active or the `glamour-mongodb` container active).
+- [ ] There is a backup in `/var/backups/glamour/<fecha>/` with `SHA256SUMS`.
+- [ ] Saved passwords: on an Android (Chrome) and on an iPhone (Safari), go to `https://tienda.<dominio>` or `https://admin.<dominio>`.
+  - The phone must offer to save the password, and when coming back after logging out it must offer to fill it in.
+  - With «Recuérdame en este dispositivo» (remember me on this device), the e-mail must come already typed.
+  - This comes from the compatibility mode and the password on the same screen of step 9.
+- [ ] Redirects: in the admin, «Punto de Venta» opens `https://pos.<dominio>`. Logging out of the admin goes back to `https://admin.<dominio>/admin/login`, and in the store to `https://tienda.<dominio>/`. When logging in again, Authentik asks for the password. The `glamour-cierre-*` flows of step 9 do this.
 
-## 5. Credenciales
+## 5. Credentials
 
-Todas quedan en **`/root/glamour-credenciales.txt`** (`600`). El agente **no** las copia al chat ni a ningún otro lugar: le indica a la persona dueña que las lea por SSH y las guarde en su gestor de contraseñas. Los secretos técnicos viven en `ops/produccion/.env` y `glamour-go/.env`, ambos `600` y fuera de git.
+They all end up in **`/root/glamour-credenciales.txt`** (`600`). The agent does **not** copy them to the chat nor anywhere else: it tells the owner to read them over SSH and store them in their password manager. The technical secrets live in `ops/produccion/.env` and `glamour-go/.env`, both `600` and outside git.
 
-## 6. Primer uso (persona dueña, con el admin base)
+## 6. First use (owner, with the base admin)
 
-1. Entrar a `https://admin.<dominio>` con el **correo** y la contraseña del admin base.
-2. Crear la **sucursal** o sucursales (sin sucursal no se pueden abrir cajas).
-3. En **Cajeros**, crear el acceso a caja del propio admin (su mismo usuario, rol admin y un PIN) y los cajeros reales, cada uno con su PIN.
-4. Entrar a `https://pos.<dominio>` con usuario y PIN, y abrir la caja.
-5. **Agente de impresión** en cada PC de caja (Windows): al instalarlo, en "Dirección del POS" poner `https://pos.<dominio>` (o `glamour-print-agent allow-origin https://pos.<dominio>` y reiniciar el servicio). Luego en el POS: Impresoras → Emparejar.
-6. Cargar el catálogo desde el panel. Si se hace una carga masiva por script, después reindexar: `docker exec glamour-api /app/reindex`.
+1. Go to `https://admin.<dominio>` with the base admin's **e-mail** and password.
+2. Create the **branch** or branches (without a branch no register can be opened).
+3. In **Cajeros** (cashiers), create the admin's own register access (the same username, admin role and a PIN) and the real cashiers, each one with their PIN.
+4. Go to `https://pos.<dominio>` with username and PIN, and open the register.
+5. **Print agent** on every register PC (Windows): when installing it, in "Dirección del POS" (POS address) enter `https://pos.<dominio>` (or `glamour-print-agent allow-origin https://pos.<dominio>` and restart the service). Then in the POS: Impresoras → Emparejar (Printers → Pair).
+6. Load the catalog from the panel. If a bulk import is done by script, reindex afterwards: `docker exec glamour-api /app/reindex`.
 
-## 7. Operación diaria
+## 7. Daily operation
 
 ```bash
 cd /opt/glamour/ops/produccion
@@ -156,26 +156,26 @@ sudo docker logs --tail 100 glamour-mongodb # MongoDB en contenedor (Oracle ARM6
 cat /root/glamour-credenciales.txt      # credenciales (solo root)
 ```
 
-**Actualizar a una versión nueva** (por ejemplo `v1.1.0-stable`):
-1. Traer el tag nuevo de ops con el token de solo lectura, que no queda guardado en el remoto:
+**Upgrading to a new version** (for example `v1.1.0-stable`):
+1. Fetch the new ops tag with the read-only token, which is not left stored in the remote:
    ```bash
    export GITHUB_TOKEN=<token>
    git -C /opt/glamour/ops -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)" fetch -q --tags
    git -C /opt/glamour/ops checkout -q <tag>
    ```
-2. Cambiar las `REF_*` de `datos.env` al mismo tag.
-3. `sudo -E ./install.sh --desde 5`. Actualiza el código, conserva secretos y datos, recompila y reinicia; la tienda queda sin servicio unos minutos mientras compila.
-4. Si el tag cambia `authentik/custom-templates` (la plantilla del login), `$C restart authentik-server` al terminar. Authentik guarda las plantillas en memoria y el paso 8 no lo reinicia si ya estaba corriendo; el login no está disponible el minuto que tarda en volver.
+2. Change the `REF_*` in `datos.env` to the same tag.
+3. `sudo -E ./install.sh --desde 5`. It updates the code, keeps secrets and data, rebuilds and restarts; the store is out of service for a few minutes while it builds.
+4. If the tag changes `authentik/custom-templates` (the login template), run `$C restart authentik-server` when it finishes. Authentik keeps the templates in memory and step 8 does not restart it if it was already running; the login is unavailable for the minute it takes to come back.
 
-**Apagar o encender:** `$C stop` / `$C start`. MongoDB nativo es un servicio aparte (`sudo systemctl stop|start mongod`); Oracle ARM64 usa `sudo docker stop|start glamour-mongodb`.
+**Shutting down or starting:** `$C stop` / `$C start`. Native MongoDB is a separate service (`sudo systemctl stop|start mongod`); Oracle ARM64 uses `sudo docker stop|start glamour-mongodb`.
 
-## 8. Respaldos y restauración
+## 8. Backups and restore
 
-- **Diario a las 03:00** en `/var/backups/glamour/<fecha>/`, con retención de 7 días. Log en `/var/log/glamour-respaldo.log`.
-- **Contenido:** `mongo-glamour.archive.gz`, `authentik.pgdump`, `uploads.tar.gz`, `secretos.tar.gz` y `SHA256SUMS`.
-- **Fuera del servidor (recomendado):** instala `rclone` con `sudo apt install rclone` (Ubuntu) o `sudo dnf install rclone` (Oracle Linux), configura el destino con `sudo rclone config` y añade `GLAMOUR_RCLONE_DESTINO=<remoto>:<bucket>/glamour` a la línea de `/etc/cron.d/glamour-respaldo`. Sirve cualquier almacenamiento compatible: S3 de AWS, Google Cloud Storage, Azure Blob, Backblaze B2, Object Storage de Oracle (10 GB gratis), Google Drive…
+- **Daily at 03:00** in `/var/backups/glamour/<fecha>/`, with 7-day retention. Log in `/var/log/glamour-respaldo.log`.
+- **Contents:** `mongo-glamour.archive.gz`, `authentik.pgdump`, `uploads.tar.gz`, `secretos.tar.gz` and `SHA256SUMS`.
+- **Off the server (recommended):** install `rclone` with `sudo apt install rclone` (Ubuntu) or `sudo dnf install rclone` (Oracle Linux), configure the destination with `sudo rclone config` and add `GLAMOUR_RCLONE_DESTINO=<remoto>:<bucket>/glamour` to the line in `/etc/cron.d/glamour-respaldo`. Any compatible storage works: AWS S3, Google Cloud Storage, Azure Blob, Backblaze B2, Oracle Object Storage (10 GB free), Google Drive…
 
-**Restaurar** (en este servidor o uno nuevo ya instalado con `install.sh`):
+**Restore** (on this server or on a new one already installed with `install.sh`):
 
 ```bash
 R=/var/backups/glamour/<fecha>; cd /opt/glamour/ops/produccion; C="docker compose --env-file .env -f docker-compose.prod.yml"
@@ -195,58 +195,58 @@ $C start authentik-server authentik-worker glamour-api glamour-pos storefront
 docker exec glamour-api /app/reindex
 ```
 
-Los secretos de `secretos.tar.gz` solo se usan en un servidor **nuevo**: van antes de correr el paso 7, para que las contraseñas coincidan con las bases restauradas.
+The secrets in `secretos.tar.gz` are only used on a **new** server: they go in before running step 7, so the passwords match the restored databases.
 
-## 9. Problemas conocidos
+## 9. Known problems
 
-| Síntoma | Causa y solución |
+| Symptom | Cause and solution |
 |---|---|
-| Paso 10 no obtiene el certificado | El instalador valida Caddy por loopback para evitar bloqueos de hairpin NAT. Si vence el plazo, comprobar desde otro equipo `curl -v http://tienda.<dominio>` y abrir TCP 80/443 en el **firewall del proveedor** (§2); revisar también `docker logs --tail 100 glamour-caddy` y `/var/log/glamour-instalacion.log`. |
-| Let's Encrypt responde *rate limit* en sslip.io | El dominio `sslip.io` es compartido y a veces alcanza el límite semanal. Esperar y reintentar el paso 10, o usar un dominio propio (§10). |
-| Paso 11 falla compilando `storefront` (killed / exit 137) | Falta memoria. Subir el swap a 6 GB (`swapoff /swapfile; fallocate -l 6G /swapfile; mkswap /swapfile; swapon /swapfile`) y `--desde 11`. |
-| El panel dice "Token inválido" o Kong responde 401 a todo | Las claves de Authentik no están en Kong. Correr `sudo systemctl start glamour-sync-jwks.service` y revisar `journalctl -u glamour-sync-jwks`. |
-| "Emisor del token no reconocido" | Se cambió el dominio sin regenerar: `--desde 9`, que reescribe Authentik, Kong y los frontends. |
-| La API no arranca: "configuración no apta para producción" | Leer la lista del error en `docker logs glamour-api`. Si menciona Wompi o SMTP, el código desplegado no tiene los interruptores (§2, revisión previa). |
-| Crear un cajero falla con permisos de Authentik | Repetir el paso 9 (recrea las cuentas de servicio) y reiniciar `glamour-api` y `glamour-pos`. |
-| Tras actualizar, `api.<dominio>/api/v1/*` responde 502 y `docker logs glamour-kong` muestra `connect() failed` hacia una IP vieja | Kong guardó la IP anterior de los backends recreados. `$C restart kong`. El paso 11 ya lo hace solo. |
-| Contenedor reiniciándose por memoria (`OOMKilled` en `docker inspect`) | Subir **solo** ese `mem_limit` en `docker-compose.prod.yml` (de 64 en 64 MB) y `$C up -d <servicio>`. Anotar el cambio. |
+| Step 10 does not get the certificate | The installer validates Caddy over loopback to avoid hairpin NAT blocks. If the deadline passes, check from another machine `curl -v http://tienda.<dominio>` and open TCP 80/443 in the **provider firewall** (§2); also review `docker logs --tail 100 glamour-caddy` and `/var/log/glamour-instalacion.log`. |
+| Let's Encrypt answers *rate limit* on sslip.io | The `sslip.io` domain is shared and sometimes hits the weekly limit. Wait and retry step 10, or use a custom domain (§10). |
+| Step 11 fails building `storefront` (killed / exit 137) | Out of memory. Raise the swap to 6 GB (`swapoff /swapfile; fallocate -l 6G /swapfile; mkswap /swapfile; swapon /swapfile`) and `--desde 11`. |
+| The panel says "Token inválido" or Kong answers 401 to everything | The Authentik keys are not in Kong. Run `sudo systemctl start glamour-sync-jwks.service` and check `journalctl -u glamour-sync-jwks`. |
+| "Emisor del token no reconocido" | The domain was changed without regenerating: `--desde 9`, which rewrites Authentik, Kong and the frontends. |
+| The API does not start: "configuración no apta para producción" | Read the list in the error in `docker logs glamour-api`. If it mentions Wompi or SMTP, the deployed code does not have the switches (§2, prior check). |
+| Creating a cashier fails with Authentik permissions | Repeat step 9 (it recreates the service accounts) and restart `glamour-api` and `glamour-pos`. |
+| After upgrading, `api.<dominio>/api/v1/*` answers 502 and `docker logs glamour-kong` shows `connect() failed` towards an old IP | Kong kept the previous IP of the recreated backends. `$C restart kong`. Step 11 already does it by itself. |
+| Container restarting because of memory (`OOMKilled` in `docker inspect`) | Raise **only** that `mem_limit` in `docker-compose.prod.yml` (64 MB at a time) and `$C up -d <servicio>`. Write the change down. |
 
-## 10. Pasar a dominio propio (más adelante)
+## 10. Moving to a custom domain (later)
 
-1. Crear registros **A** para `tienda`, `admin`, `pos`, `auth` y `api` (y el propio dominio) apuntando a la IP.
-2. En `datos.env`: `DOMINIO_BASE=midominio.com`.
-3. `sudo -E ./install.sh --desde 7`. Regenera las URLs, reconfigura Authentik, Kong y Caddy y **recompila** los frontends, porque las URLs públicas quedan fijas en la compilación.
-4. En cada PC de caja: `glamour-print-agent allow-origin https://pos.midominio.com` y volver a emparejar.
+1. Create **A** records for `tienda`, `admin`, `pos`, `auth` and `api` (and the domain itself) pointing to the IP.
+2. In `datos.env`: `DOMINIO_BASE=midominio.com`.
+3. `sudo -E ./install.sh --desde 7`. It regenerates the URLs, reconfigures Authentik, Kong and Caddy and **rebuilds** the frontends, because the public URLs are fixed at build time.
+4. On every register PC: `glamour-print-agent allow-origin https://pos.midominio.com` and pair again.
 
-Para activar pagos o correo cuando estén listos, agregar las llaves reales de Wompi o SMTP a `glamour-go/.env`, quitar `PAGOS_ONLINE: "false"` o `CORREO: "false"` y los `WOMPI_*`/`SMTP_HOST` vacíos de `x-backend-env` en `docker-compose.prod.yml`, y reiniciar las APIs. La validación de producción vuelve a exigir todo completo.
+To enable payments or e-mail when they are ready, add the real Wompi or SMTP keys to `glamour-go/.env`, remove `PAGOS_ONLINE: "false"` or `CORREO: "false"` and the empty `WOMPI_*`/`SMTP_HOST` from `x-backend-env` in `docker-compose.prod.yml`, and restart the APIs. The production validation requires everything to be complete again.
 
-## 11. Reglas para el agente
+## 11. Rules for the agent
 
-- No expongas puertos distintos de 22/80/443, ni publiques puertos de Mongo, Redis, Meili, Kong, Postgres o Authentik "para probar".
-- No crees usuarios, productos ni datos de prueba en producción. Para probar la tienda, registra un cliente real y bórralo después desde el panel.
-- No imprimas ni pegues contraseñas o tokens en el chat, en commits ni en archivos fuera de los ya previstos.
-- No edites a mano `ops/produccion/.env`, `glamour-go/.env` ni `generado/`: los reescribe `install.sh`.
-- Si cambias algo del despliegue (un límite de memoria, un paso), hazlo en el repo `glamour-ops` y anótalo en este documento.
-- Al terminar, entrega: las URLs, dónde están las credenciales, la salida del paso 14 y la lista de §4 marcada.
+- Do not expose ports other than 22/80/443, nor publish Mongo, Redis, Meili, Kong, Postgres or Authentik ports "to test".
+- Do not create users, products nor test data in production. To test the store, register a real customer and delete it afterwards from the panel.
+- Do not print nor paste passwords or tokens in the chat, in commits nor in files other than the ones already planned.
+- Do not edit `ops/produccion/.env`, `glamour-go/.env` nor `generado/` by hand: `install.sh` rewrites them.
+- If you change anything in the deployment (a memory limit, a step), do it in the `glamour-ops` repo and write it down in this document.
+- When finished, hand over: the URLs, where the credentials are, the output of step 14 and the §4 list checked.
 
-## 12. Qué está probado y qué no
+## 12. What is tested and what is not
 
-**Ensayado antes del traspaso** (x86, Docker, Authentik 2025.10.4):
-- Arranque de Authentik con los límites de memoria de producción.
-- `configure_authentik.py`, repetido varias veces sin duplicar nada. El ensayo encontró y corrigió tres incompatibilidades del bootstrap del POC con 2025.10: marcas por `brand_uuid`, flujos por `slug` y enlaces de políticas por `policybindingmodel_ptr_id`.
-- `service_accounts.py`: la cuenta de consulta crea y ve usuarios pero recibe 403 al borrar, y no es superusuaria.
-- El token S2S y su `sub`.
-- `generate_kong.py` produce YAML válido, sin restos de desarrollo.
-- `docker compose config` y `caddy validate` sin errores; `bash -n` y `shellcheck` limpios.
-- Pruebas de `glamour-go/internal/config`.
-- Paso 1 en Ubuntu 22.04 x86_64: detecta la IP pública y el proveedor, y arma el dominio `sslip.io`.
-- Paso 3 en Ubuntu 22.04 en tres escenarios: `iptables` con el `REJECT` de Oracle (inserta antes y persiste), `ufw` activo (usa `ufw` sin desinstalarlo) y repetición sin duplicar reglas.
+**Rehearsed before the handover** (x86, Docker, Authentik 2025.10.4):
+- Authentik startup with the production memory limits.
+- `configure_authentik.py`, repeated several times without duplicating anything. The rehearsal found and fixed three incompatibilities of the POC bootstrap with 2025.10: brands by `brand_uuid`, flows by `slug` and policy bindings by `policybindingmodel_ptr_id`.
+- `service_accounts.py`: the lookup account creates and views users but gets 403 when deleting, and is not a superuser.
+- The S2S token and its `sub`.
+- `generate_kong.py` produces valid YAML, with no development leftovers.
+- `docker compose config` and `caddy validate` without errors; `bash -n` and `shellcheck` clean.
+- Tests of `glamour-go/internal/config`.
+- Step 1 on Ubuntu 22.04 x86_64: detects the public IP and the provider, and builds the `sslip.io` domain.
+- Step 3 on Ubuntu 22.04 in three scenarios: `iptables` with Oracle's `REJECT` (inserts before it and persists), active `ufw` (uses `ufw` without uninstalling it) and repetition without duplicating rules.
 
-**No probado:**
-- La corrida completa de `install.sh` en un servidor real, en cualquier proveedor.
-- MongoDB en contenedor ARM64 sobre Oracle Linux 9.8, incluido el arranque en UEK, el volumen y la restauración del respaldo.
-- La emisión real de certificados en sslip.io.
-- Los tiempos de compilación con 1 CPU (en ARM o x86).
-- El login OIDC de punta a punta con los dominios públicos.
+**Not tested:**
+- The full run of `install.sh` on a real server, at any provider.
+- MongoDB in an ARM64 container on Oracle Linux 9.8, including the boot on UEK, the volume and the backup restore.
+- The real issuing of certificates on sslip.io.
+- The build times with 1 CPU (on ARM or x86).
+- The end-to-end OIDC login with the public domains.
 
-Si algo de esto falla, el paso lo reporta y se retoma con `--desde`.
+If any of this fails, the step reports it and is resumed with `--desde`.

@@ -1,12 +1,12 @@
-# Observabilidad — GLAMOUR
+# Observability — GLAMOUR
 
-Stack local: **Vector** (el proyecto open source de Datadog) como pipeline
-único, **OpenSearch** como almacenamiento y **OpenSearch Dashboards** como
-UI. Reemplaza al anterior HyperDX self-hosted.
+Local stack: **Vector** (Datadog's open source project) as the single
+pipeline, **OpenSearch** as storage and **OpenSearch Dashboards** as the
+UI. It replaces the previous self-hosted HyperDX.
 
-Todo corre en local. No se envía nada a ninguna nube.
+Everything runs locally. Nothing is sent to any cloud.
 
-## Arquitectura
+## Architecture
 
 ```
 Frontends (storefront / admin / pos-frontend)
@@ -30,17 +30,17 @@ glamour-pos  :6001 ┘                                          │
                                     └───────────────────────────┘
 ```
 
-**Por qué Data Prepper además de Vector.** La UI de Trace Analytics de
-OpenSearch (waterfall + mapa de servicios) sólo funciona con los índices
-`otel-v1-apm-span-*` y `otel-v1-apm-service-map`, que únicamente produce
-Data Prepper — el mapa exige correlacionar spans padre/hijo, algo que Vector
-con VRL no resuelve razonablemente. Vector se queda con el volumen grande
-(logs y métricas); Data Prepper sólo con trazas.
+**Why Data Prepper on top of Vector.** OpenSearch's Trace Analytics UI
+(waterfall + service map) only works with the
+`otel-v1-apm-span-*` and `otel-v1-apm-service-map` indexes, which only
+Data Prepper produces — the map requires correlating parent/child spans, something Vector
+with VRL does not solve reasonably. Vector keeps the large volume
+(logs and metrics); Data Prepper only traces.
 
-**Las métricas no requieren instrumentar nada.** Los backends ya exponían
-`/metrics` con `fiberprometheus`; Vector lo scrapea y lo empuja a Prometheus.
+**Metrics do not require instrumenting anything.** The backends already exposed
+`/metrics` with `fiberprometheus`; Vector scrapes it and pushes it to Prometheus.
 
-## Levantar
+## Bringing it up
 
 ```bash
 docker compose -f ops/observability/docker-compose.yml up -d
@@ -49,166 +49,166 @@ python3 ops/observability/setup_dashboards.py
 python3 ops/observability/setup_alerts.py
 ```
 
-`./ops/start.sh` levanta y baja este stack junto con el resto.
+`./ops/start.sh` brings this stack up and down together with the rest.
 
-## Acceso
+## Access
 
-| Recurso | URL | Auth |
+| Resource | URL | Auth |
 |---|---|---|
-| **OpenSearch Dashboards** (la UI) | http://localhost:5601 | sin auth (dev) |
-| OpenSearch | http://localhost:9200 | sin auth (dev) |
-| Prometheus | http://localhost:9090 | sin auth (dev) |
-| API de Vector | http://localhost:8686 | sin auth (dev) |
+| **OpenSearch Dashboards** (the UI) | http://localhost:5601 | no auth (dev) |
+| OpenSearch | http://localhost:9200 | no auth (dev) |
+| Prometheus | http://localhost:9090 | no auth (dev) |
+| Vector API | http://localhost:8686 | no auth (dev) |
 | OTLP HTTP — logs | http://localhost:4318 | — |
 | OTLP gRPC — logs | localhost:4317 | — |
-| OTLP gRPC — trazas | localhost:21890 | — |
+| OTLP gRPC — traces | localhost:21890 | — |
 
-El plugin de seguridad de OpenSearch va **desactivado** (nodo único, sin TLS),
-igual que Redis y Meilisearch en local. No usar esta configuración en producción.
+The OpenSearch security plugin is **disabled** (single node, no TLS),
+just like Redis and Meilisearch locally. Do not use this configuration in production.
 
-## Dónde mirar qué
+## Where to look for what
 
-| Necesito… | Ir a |
+| I need… | Go to |
 |---|---|
-| Buscar en los logs | **Discover** → `logs-glamour-*` |
-| Ver una petición completa entre servicios | **Trace Analytics** |
-| RPS, latencia por PromQL | **Metrics** (datasource `glamour-prometheus`) |
-| Estado general | Dashboard **Command Center** |
-| Si saltó una alerta | **Alerting** |
+| Search the logs | **Discover** → `logs-glamour-*` |
+| See a complete request across services | **Trace Analytics** |
+| RPS, latency via PromQL | **Metrics** (datasource `glamour-prometheus`) |
+| Overall status | Dashboard **Command Center** |
+| Whether an alert fired | **Alerting** |
 
 ## Dashboards
 
-10 dashboards creados por `setup_dashboards.py`, todos con agregaciones reales
-(los de HyperDX eran tiles de búsqueda que no agregaban nada):
+10 dashboards created by `setup_dashboards.py`, all with real aggregations
+(the HyperDX ones were search tiles that aggregated nothing):
 
 Command Center · Errores y Latencia · Requests y Códigos de Estado ·
 Servicios · Logs en Vivo · Auditoría de PII · Trazabilidad ·
 Checkout y Pagos · POS · **Pedidos por Canal y Sucursal**
 
-Se descartó el dashboard `glamour-sink`: medía el circuit breaker del sink
-Loki, que ya no existe. Su reemplazo es la alerta `log-pipeline-silent`.
+The `glamour-sink` dashboard was dropped: it measured the circuit breaker of the
+Loki sink, which no longer exists. Its replacement is the `log-pipeline-silent` alert.
 
-### Poblarlos con datos
+### Filling them with data
 
-Los paneles de agregación necesitan volumen repartido en el tiempo para decir
-algo; con el tráfico que uno genera a mano se ven como un pico único.
+The aggregation panels need volume spread over time to say
+anything; with the traffic you generate by hand they look like a single spike.
 
 ```bash
 python3 ops/observability/seed_demo_data.py --hours 48   # sembrar historia
 python3 ops/observability/seed_demo_data.py --purge      # borrarla
 ```
 
-Todo lo sembrado lleva `synthetic: true`, así que se distingue del tráfico
-real y se puede purgar sin tocarlo. En Discover, para ver sólo lo real:
+Everything seeded carries `synthetic: true`, so it can be told apart from real
+traffic and purged without touching it. In Discover, to see only the real data:
 
 ```
 not synthetic:true
 ```
 
-Las distribuciones imitan las reales — mayoría de 2xx, minoría de errores,
-latencias sesgadas a la derecha y una curva con forma de jornada laboral —
-pero **son datos falsos**: no sirven para sacar conclusiones de negocio, sólo
-para comprobar que los dashboards funcionan.
+The distributions mimic the real ones — mostly 2xx, a minority of errors,
+right-skewed latencies and a curve shaped like a working day —
+but **they are fake data**: they are not good for drawing business conclusions, only
+for checking that the dashboards work.
 
-## Alertas
+## Alerts
 
-11 monitors creados por `setup_alerts.py` en el plugin de Alerting. Este paso
-era **imposible en HyperDX**: su API self-hosted devolvía 500 en
-`POST /saved-search`, así que las alertas quedaron sólo documentadas.
+11 monitors created by `setup_alerts.py` in the Alerting plugin. This step
+was **impossible in HyperDX**: its self-hosted API returned 500 on
+`POST /saved-search`, so the alerts were only documented.
 
-No tienen canal de notificación configurado: se ven en Dashboards → Alerting.
-Para notificar por Slack/email, crear un channel en Notifications y añadir un
-bloque `actions` al trigger en `setup_alerts.py`.
+They have no notification channel configured: they are visible in Dashboards → Alerting.
+To notify via Slack/email, create a channel in Notifications and add an
+`actions` block to the trigger in `setup_alerts.py`.
 
-## Eventos de negocio
+## Business events
 
-Los logs HTTP dicen que alguien llamó a `POST /sales`; no dicen cuánto se
-vendió, en qué sucursal ni con qué medio de pago. **Contar peticiones no es
-contar ventas**: un reintento, un 500 o una venta rechazada golpean la misma
-ruta. Por eso los backends emiten eventos de negocio aparte
+The HTTP logs say that someone called `POST /sales`; they do not say how much was
+sold, at which branch or with which payment method. **Counting requests is not
+counting sales**: a retry, a 500 or a rejected sale hit the same
+route. That is why the backends emit separate business events
 (`glamour-go/pkg/observability/business.go`).
 
-Viajan por el mismo sink que el resto —un solo pipeline— pero marcados con
-`component: business`, así que se separan de los logs HTTP con un filtro y no
-ensucian los paneles de errores y latencia.
+They travel through the same sink as the rest —a single pipeline— but tagged with
+`component: business`, so they are separated from the HTTP logs with a filter and do not
+pollute the errors and latency panels.
 
-| Evento | Origen | Cuándo |
+| Event | Origin | When |
 |---|---|---|
-| `pos_sale` | glamour-pos | Venta cerrada en caja |
-| `pos_sale_void` | glamour-pos | Venta de caja anulada |
-| `order_created` | glamour-api | Pedido online creado (aún sin pagar) |
-| `order_paid` | glamour-api | Pedido online confirmado por la pasarela |
-| `order_status` | glamour-api | Cualquier otra transición de estado |
+| `pos_sale` | glamour-pos | Sale closed at the register |
+| `pos_sale_void` | glamour-pos | Register sale voided |
+| `order_created` | glamour-api | Online order created (not paid yet) |
+| `order_paid` | glamour-api | Online order confirmed by the payment gateway |
+| `order_status` | glamour-api | Any other status transition |
 
-Campos: `channel` (online/pos), `branch` (punto de venta — **la clave de
-segmentación**), `total`, `subtotal`, `discount`, `item_count`, `line_count`,
+Fields: `channel` (online/pos), `branch` (point of sale — **the segmentation
+key**), `total`, `subtotal`, `discount`, `item_count`, `line_count`,
 `payment_method`, `order_status`, `cashier`, `order_id`.
 
-Un pedido online **no tiene sucursal** por definición, así que `branch` viene
-vacío en ese canal. El panel lo trata como canal aparte en vez de inventarle
-un punto de venta.
+An online order **has no branch** by definition, so `branch` comes
+empty on that channel. The panel treats it as a separate channel instead of making up
+a point of sale for it.
 
-Es best-effort: si el sink está caído, la venta ya quedó registrada en Mongo y
-no pasa nada. La observabilidad nunca puede hacer fallar un cobro.
+It is best-effort: if the sink is down, the sale is already recorded in Mongo and
+nothing happens. Observability can never make a charge fail.
 
-Para consultar sólo negocio en Discover:
+To query only business events in Discover:
 
 ```
 component:business
 ```
 
-## Índice de ventas (contable)
+## Sales index (accounting)
 
-Las ventas y pedidos NO viven en `logs-glamour-*` sino en **`ventas-glamour-*`**,
-mensual y **sin la política ISM de 7 días**. El motivo es de ciclo de vida: un
-log a los 7 días no le importa a nadie, una venta de hace seis meses es
-información contable. Con una sola retención, el tablero contable se vaciaba
-solo cada semana.
+Sales and orders do NOT live in `logs-glamour-*` but in **`ventas-glamour-*`**,
+monthly and **without the 7-day ISM policy**. The reason is lifecycle: nobody
+cares about a 7-day-old log, a sale from six months ago is
+accounting information. With a single retention, the accounting dashboard emptied
+itself every week.
 
-Vector los separa con el transform `separar` (`component == "business"`).
+Vector separates them with the `separar` transform (`component == "business"`).
 
 ```bash
 python3 ops/observability/backfill_sales.py           # volcar el histórico de Mongo
 python3 ops/observability/setup_accounting_dashboard.py
 ```
 
-El backfill marca los documentos con `backfill: true` — datos REALES, no de
-demostración, así que `seed_demo_data.py --purge` no los toca. Es idempotente:
-el `_id` deriva del id de la venta.
+The backfill tags the documents with `backfill: true` — REAL data, not
+demo data, so `seed_demo_data.py --purge` does not touch them. It is idempotent:
+the `_id` derives from the sale id.
 
-### Qué NO cubre el tablero contable
+### What the accounting dashboard does NOT cover
 
-Tres cosas que suelen pedirse y para las que **no hay dato**:
+Three things that are often asked for and for which **there is no data**:
 
-| Falta | Por qué |
+| Missing | Why |
 |---|---|
-| Margen / utilidad | El costo vive en `Product`, no en la línea de venta. Calcularlo exigiría una consulta por línea en el camino crítico de un cobro en caja. |
-| Categoría y producto | Mismo motivo, y además los eventos son a nivel de VENTA, no de línea: un análisis por producto necesita un evento por línea. |
-| Tipo de venta (contado/crédito) | No existe en el dominio. El POS registra medios de pago, no ventas a crédito. |
+| Margin / profit | The cost lives in `Product`, not in the sale line. Computing it would require one query per line in the critical path of a register charge. |
+| Category and product | Same reason, and besides the events are at SALE level, not line level: a per-product analysis needs one event per line. |
+| Sale type (cash/credit) | It does not exist in the domain. The POS records payment methods, not credit sales. |
 
-Añadirlas es un cambio de modelo (eventos por línea con costo y categoría
-denormalizados), no de tablero.
+Adding them is a model change (per-line events with denormalized cost and category),
+not a dashboard change.
 
-**El IVA sólo lo lleva el POS.** El documento equivalente lo discrimina
-(`tax_base` + `tax_amount` = `total`); el checkout online no calcula impuesto,
-así que esos pedidos van con IVA en cero.
+**Only the POS carries VAT (IVA).** The equivalent document breaks it out
+(`tax_base` + `tax_amount` = `total`); the online checkout does not compute tax,
+so those orders go with zero IVA.
 
-## Correlación entre señales
+## Correlation between signals
 
-Tres identificadores, tres alcances:
+Three identifiers, three scopes:
 
-| Campo | Alcance | Sirve para |
+| Field | Scope | Useful for |
 |---|---|---|
-| `transaction_id` | navegador → API → POS | Reconstruir una sesión de usuario de punta a punta |
-| `trace_id` | dentro del backend | Saltar de un log al waterfall en Trace Analytics |
-| `span_id` | una operación | Ubicar el punto exacto dentro de la traza |
+| `transaction_id` | browser → API → POS | Rebuilding a user session end to end |
+| `trace_id` | inside the backend | Jumping from a log to the waterfall in Trace Analytics |
+| `span_id` | one operation | Locating the exact point inside the trace |
 
-En Discover, copiar el `trace_id` de una línea y pegarlo en Trace Analytics
-abre la traza completa de esa petición.
+In Discover, copying the `trace_id` of a line and pasting it into Trace Analytics
+opens the complete trace of that request.
 
-## Sintaxis de consulta: LogQL → DQL
+## Query syntax: LogQL → DQL
 
-Los dashboards viejos usaban LogQL (Grafana/Loki). El equivalente en
+The old dashboards used LogQL (Grafana/Loki). The equivalent in
 Dashboards Query Language:
 
 | LogQL | DQL (Discover) |
@@ -218,62 +218,62 @@ Dashboards Query Language:
 | `{service!="glamour-api"}` | `not service:glamour-api` |
 | `\| json \| status=500` | `status:500` |
 | `status >= 400` | `status >= 400` |
-| `count_over_time(…[5m])` | panel de métrica con `Count` + rango de 5m |
-| `quantile_over_time(0.95, …)` | agregación `Percentiles` sobre `duration_ms` |
-| `topk(10, sum by (route) …)` | tabla con bucket `terms` sobre `route`, size 10 |
+| `count_over_time(…[5m])` | metric panel with `Count` + a 5m range |
+| `quantile_over_time(0.95, …)` | `Percentiles` aggregation over `duration_ms` |
+| `topk(10, sum by (route) …)` | table with a `terms` bucket over `route`, size 10 |
 
-## Campos del índice
+## Index fields
 
-`logs-glamour-*` (mapping en `opensearch/index-templates/logs-glamour.json`):
+`logs-glamour-*` (mapping in `opensearch/index-templates/logs-glamour.json`):
 
-- Identidad: `service`, `env`, `release`, `host`, `component`, `level`
+- Identity: `service`, `env`, `release`, `host`, `component`, `level`
 - HTTP: `route`, `method`, `url`, `status`, `duration_ms`, `response_time_ms`,
   `bytes_sent`, `request_size`, `user_agent`, `referer`, `content_type`, `ip`
-- Correlación: `transaction_id`, `session_id`, `trace_id`, `span_id`
+- Correlation: `transaction_id`, `session_id`, `trace_id`, `span_id`
 - PII: `pii_redactions`, `pii_redaction_kinds`, `pii_email_matches`,
   `pii_card_matches`, `pii_key_matches`
 
-Retención: **7 días** vía política ISM `glamour-logs-retention` (equivale al
-`ttl:168h` que tenía el exporter de ClickHouse). Prometheus retiene 7 días también.
+Retention: **7 days** via the ISM policy `glamour-logs-retention` (equivalent to the
+`ttl:168h` the ClickHouse exporter had). Prometheus also retains 7 days.
 
-## Redacción de PII
+## PII redaction
 
-Tres barreras independientes, todas con los mismos patrones:
+Three independent barriers, all with the same patterns:
 
-1. Navegador — `storefront-next/src/lib/logger.js`
+1. Browser — `storefront-next/src/lib/logger.js`
 2. Backend — `glamour-go/pkg/observability/pii.go`
-3. Pipeline — transform `redact` de `vector/vector.yaml`
+3. Pipeline — `redact` transform in `vector/vector.yaml`
 
-Emails y tarjetas se sustituyen por `[REDACTED]`; las claves sensibles
-(`password`, `token`, `secret`, `session_id`…) se eliminan enteras.
-`transaction_id`, `service` y `level` están exentos: son claves de correlación.
+E-mails and cards are replaced by `[REDACTED]`; sensitive keys
+(`password`, `token`, `secret`, `session_id`…) are removed entirely.
+`transaction_id`, `service` and `level` are exempt: they are correlation keys.
 
-**Si cambian los patrones hay que cambiarlos en los tres sitios.**
+**If the patterns change, they have to be changed in all three places.**
 
-Una tarjeta redactada siempre es un bug: significa que un número de tarjeta
-llegó a la capa de logs. La alerta `pii-card-redaction-spike` dispara con una sola.
+A redacted card is always a bug: it means a card number
+reached the logging layer. The `pii-card-redaction-spike` alert fires with a single one.
 
-### Falso positivo conocido en el patrón de tarjeta
+### Known false positive in the card pattern
 
-El patrón `\d{13,19}` no valida Luhn, así que captura cualquier secuencia
-larga de dígitos. En concreto marca el `metric_id` de los Core Web Vitals
-(`v4-1787541240000-8481449704419`: sus dos segmentos son de 13 dígitos), con
-dos efectos: el `metric_id` se destruye y la alerta de tarjetas dispararía en
-cada carga de página.
+The `\d{13,19}` pattern does not validate Luhn, so it catches any long
+sequence of digits. Specifically it flags the `metric_id` of the Core Web Vitals
+(`v4-1787541240000-8481449704419`: its two segments have 13 digits), with
+two effects: the `metric_id` is destroyed and the card alert would fire on
+every page load.
 
-Por eso `pii-card-redaction-spike` excluye los eventos `web_vital`. La solución
-de fondo es añadir validación Luhn en `glamour-go/pkg/observability/pii.go` y
-replicarla en `vector/vector.yaml` y `storefront-next/src/lib/logger.js`; hecho
-eso, la exclusión sobra.
+That is why `pii-card-redaction-spike` excludes the `web_vital` events. The proper
+fix is to add Luhn validation in `glamour-go/pkg/observability/pii.go` and
+replicate it in `vector/vector.yaml` and `storefront-next/src/lib/logger.js`; once that is
+done, the exclusion is no longer needed.
 
-## Límites conocidos y pruebas de carga
+## Known limits and load tests
 
-Medido en junio de 2026 contra el stack anterior (Loki), con
-`ops/loadtest/main.go` — un load tester en Go sin dependencias. El endpoint
-y el sink no han cambiado desde entonces, así que las cifras siguen valiendo
-como referencia; el backend de destino sí cambió.
+Measured in June 2026 against the previous stack (Loki), with
+`ops/loadtest/main.go` — a dependency-free load tester in Go. The endpoint
+and the sink have not changed since then, so the figures are still valid
+as a reference; the target backend did change.
 
-**`POST /api/v1/logs` bajo carga** (15s por escalón, desde una sola IP):
+**`POST /api/v1/logs` under load** (15s per step, from a single IP):
 
 | Rate | 2xx | 429 | 5xx | p99 |
 |---|---|---|---|---|
@@ -281,30 +281,30 @@ como referencia; el backend de destino sí cambió.
 | 200 RPS | 29.7% | 70.3% | 0% | 3ms |
 | 500 RPS | 12.0% | 88.0% | 0% | 13ms |
 
-- Los 429 son el rate limit intencional: **60 RPS por IP con burst 10**
-  (`internal/handler/api/ratelimit.go`). Desde una sola IP es lo esperado.
-- **Cero 5xx en todos los escalones**: el handler nunca falla bajo carga.
-- Memoria del API: 4 MB → 40 MB a 200 RPS, y ahí se estabiliza. No es un
-  leak: el buffer del sink está capeado en `Batch*2`.
-- En producción, con varias IPs detrás de NAT, conviene subir el límite a
-  ~200 RPS. Para más throughput, subir `Batch`/`Interval` del sink
-  (hoy 100 / 2s) reduce las peticiones al upstream.
+- The 429s are the intentional rate limit: **60 RPS per IP with burst 10**
+  (`internal/handler/api/ratelimit.go`). From a single IP that is expected.
+- **Zero 5xx at every step**: the handler never fails under load.
+- API memory: 4 MB → 40 MB at 200 RPS, and it stabilizes there. It is not a
+  leak: the sink buffer is capped at `Batch*2`.
+- In production, with several IPs behind NAT, it is worth raising the limit to
+  ~200 RPS. For more throughput, raising the sink's `Batch`/`Interval`
+  (today 100 / 2s) reduces the requests to the upstream.
 
-**Circuit breaker del sink** (probado matando el backend de logs):
+**Sink circuit breaker** (tested by killing the log backend):
 
-- La API sigue respondiendo 200 a `POST /api/v1/logs`: el sink es asíncrono
-  y nunca bloquea la petición del usuario.
-- Tras 5 fallos consecutivos el circuito abre y `Enqueue` empieza a
-  descartar. El contador de drops sube pero el buffer no crece — sin panics
-  ni crashes.
-- Al volver el backend, el circuito cierra solo tras `cooldown` (30s) +
-  `Interval` (2s), sin reiniciar la API. Para recuperación más rápida en
-  producción, bajar el cooldown.
+- The API keeps answering 200 to `POST /api/v1/logs`: the sink is asynchronous
+  and never blocks the user's request.
+- After 5 consecutive failures the circuit opens and `Enqueue` starts
+  dropping. The drop counter goes up but the buffer does not grow — no panics
+  or crashes.
+- When the backend comes back, the circuit closes by itself after `cooldown` (30s) +
+  `Interval` (2s), without restarting the API. For faster recovery in
+  production, lower the cooldown.
 
-**OWASP ZAP baseline** sobre `/api/v1/health`: 0 hallazgos de severidad
-alta, media o baja; 65 PASS y 2 WARN que son falsos positivos del scanner.
+**OWASP ZAP baseline** on `/api/v1/health`: 0 high, medium or low severity
+findings; 65 PASS and 2 WARN that are scanner false positives.
 
-## Diagnóstico
+## Diagnostics
 
 ```bash
 # Salud del cluster y de los componentes
@@ -324,36 +324,36 @@ docker exec glamour-vector vector tap --url http://localhost:8686/graphql redact
 curl -s 'localhost:9090/api/v1/query?query=http_request_duration_seconds_count' | jq '.data.result | length'
 ```
 
-### Gotchas conocidos
+### Known gotchas
 
-- **La imagen de Vector no trae `curl`, `wget` ni `nc`** — sólo bash. El
-  healthcheck usa el `/dev/tcp` de bash, invocando `bash -c` explícitamente
-  porque `CMD-SHELL` usa `sh` (dash), que no lo soporta.
-- **`api_version` del sink de OpenSearch**: sólo funciona `v7` +
-  `suppress_type_name: true`. Con `v8` Vector manda el content-type de
-  compatibilidad ES8 y OpenSearch responde **406**, que Vector reintenta en
-  bucle hasta atascar el sink. Con `v7` a secas manda `_type` y responde 400.
-  La deprecación de `suppress_type_name` es cosmética: es el único camino
-  que OpenSearch acepta.
-- **Precedencia de `service`**: en el transform `normalize` gana el atributo
-  del registro sobre el resource attribute. Los logs de los frontends viajan
-  reenviados por la API, cuyo resource dice `glamour-api`; si ganara el
-  resource, todos los logs de navegador quedarían mal etiquetados.
-- **`http.compression` de OpenSearch tiene que ir DESACTIVADA.** Con el valor
-  por defecto, OpenSearch indexa el bulk de Vector pero falla al codificar la
-  respuesta y cierra el canal:
+- **The Vector image ships no `curl`, `wget` nor `nc`** — only bash. The
+  healthcheck uses bash's `/dev/tcp`, invoking `bash -c` explicitly
+  because `CMD-SHELL` uses `sh` (dash), which does not support it.
+- **`api_version` of the OpenSearch sink**: only `v7` +
+  `suppress_type_name: true` works. With `v8` Vector sends the ES8
+  compatibility content-type and OpenSearch answers **406**, which Vector retries in a
+  loop until the sink clogs. With plain `v7` it sends `_type` and gets 400.
+  The deprecation of `suppress_type_name` is cosmetic: it is the only path
+  OpenSearch accepts.
+- **`service` precedence**: in the `normalize` transform the record's attribute
+  wins over the resource attribute. The frontend logs travel
+  forwarded by the API, whose resource says `glamour-api`; if the
+  resource won, every browser log would end up mislabelled.
+- **OpenSearch's `http.compression` has to be DISABLED.** With the default
+  value, OpenSearch indexes Vector's bulk but fails to encode the
+  response and closes the channel:
 
   ```
   Failed to initialize a channel. Closing: [id: 0x…, L:embedded - R:embedded]
   EncoderException: java.nio.channels.ClosedChannelException
   ```
 
-  Vector nunca recibe el 200, agota el timeout y reintenta en bucle: el sink
-  deja de drenar y **se pierden logs** (medido: 100 peticiones → 36 indexadas).
-  Con `http.compression=false` la entrega es exacta (150/150, 0 timeouts).
-  El síntoma engaña — parece un problema de Vector o del buffer, y no lo es.
-- **La entrega es at-least-once.** Ante un timeout Vector reintenta el bulk.
-  El `_dedup_id` (hash SHA-256 del contenido, calculado en `redact`) hace que
-  el reintento sobrescriba en vez de duplicar.
-- **VRL rechaza el `??` redundante**: `.campo ?? fallback` no compila porque
-  un path nunca falla. Hay que usar un `if is_null(...)` explícito.
+  Vector never receives the 200, runs out the timeout and retries in a loop: the sink
+  stops draining and **logs are lost** (measured: 100 requests → 36 indexed).
+  With `http.compression=false` delivery is exact (150/150, 0 timeouts).
+  The symptom is misleading — it looks like a Vector or buffer problem, and it is not.
+- **Delivery is at-least-once.** On a timeout Vector retries the bulk.
+  The `_dedup_id` (SHA-256 hash of the content, computed in `redact`) makes
+  the retry overwrite instead of duplicate.
+- **VRL rejects the redundant `??`**: `.campo ?? fallback` does not compile because
+  a path never fails. An explicit `if is_null(...)` has to be used.

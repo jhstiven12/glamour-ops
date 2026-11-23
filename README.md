@@ -2,7 +2,7 @@
 
 # 🔧 GLAMOUR Ops
 
-**Herramientas operativas — importación, corrección de datos y orquestación**
+**Operations tooling — import, data fixes and orchestration**
 
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![MongoDB](https://img.shields.io/badge/MongoDB-7-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://mongodb.com)
@@ -14,7 +14,7 @@
 
 ---
 
-## 🗂️ Estructura
+## 🗂️ Structure
 
 ```
 ops/
@@ -43,9 +43,9 @@ ops/
     └── bench/                      # Scripts de benchmark
 ```
 
-## 📦 Stack Operativo
+## 📦 Operations Stack
 
-| 🐍 Script | 📡 Fuente | 🔌 Driver DB |
+| 🐍 Script | 📡 Source | 🔌 DB driver |
 |---|---|---|
 | `import_atenea.py` | Shopify `products.json` | PyMongo |
 | `import_elaya.py` | WooCommerce + HTML scraping | PyMongo |
@@ -59,7 +59,7 @@ ops/
 | `fix_shade_colors.py` | MongoDB (read/write) | PyMongo |
 | `start.sh` | systemd + process mgmt | — |
 
-## 🔗 Dependencia
+## 🔗 Dependency
 
 ```
 ┌───────────────────────────────────────────────┐
@@ -70,9 +70,9 @@ ops/
 
 ---
 
-## 🛒 Scripts de Importación — Patrón Canónico
+## 🛒 Import Scripts — Canonical Pattern
 
-Cada script sigue el mismo flujo (definido por `import_samy.py`):
+Every script follows the same flow (defined by `import_samy.py`):
 
 ```
 ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
@@ -85,18 +85,18 @@ Cada script sigue el mismo flujo (definido por `import_samy.py`):
 └──────────┘    └──────────┘    └──────────┘    └──────────┘    └──────────┘
 ```
 
-### 🔑 Características
+### 🔑 Features
 
-| ✅ Feature | 📝 Detalle |
+| ✅ Feature | 📝 Detail |
 |---|---|
-| **Idempotente** | Re-ejecución segura: upsert por `productCode`, merge de `_id` de tonos |
-| **Dry-run** | `python3 import_x.py` → muestra resumen sin escribir |
-| **Tonos reales** | Extrae variantes de Shopify, swatches de WooCommerce, `<select>` de HTML |
-| **Categorización** | Keyword mapping ES+EN con word-boundary para evitar falsos positivos |
-| **Imágenes locales** | Descarga con `ThreadPoolExecutor(8)`, UUID filenames, `/uploads/` paths |
-| **Fallback** | Hotlink si falla la descarga; categoría por defecto si no hay keyword match |
+| **Idempotent** | Safe re-run: upsert by `productCode`, merge of shade `_id`s |
+| **Dry-run** | `python3 import_x.py` → shows a summary without writing |
+| **Real shades** | Extracts Shopify variants, WooCommerce swatches, HTML `<select>` |
+| **Categorization** | ES+EN keyword mapping with word boundaries to avoid false positives |
+| **Local images** | Downloads with `ThreadPoolExecutor(8)`, UUID filenames, `/uploads/` paths |
+| **Fallback** | Hotlink if the download fails; default category if there is no keyword match |
 
-### 🚀 Uso
+### 🚀 Usage
 
 ```bash
 # Dry-run — previsualiza sin modificar nada
@@ -111,10 +111,10 @@ python3 import_atenea.py --apply --no-images
 
 ---
 
-## 🎨 Fix de Colores de Tonos
+## 🎨 Shade Color Fix
 
-**Problema**: los 2.036 tonos del catálogo tenían `#FF8C6B` uniforme (coral-rosado).  
-**Solución**: diccionario ES+EN de 150+ colores de maquillaje + fallback por categoría.
+**Problem**: the catalog's 2,036 shades all had the same `#FF8C6B` (coral pink).  
+**Solution**: ES+EN dictionary of 150+ makeup colors + fallback by category.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -136,7 +136,7 @@ python3 fix_shade_colors.py --apply  # aplicar cambios
 
 ---
 
-## 🎛️ Orquestador (`start.sh`)
+## 🎛️ Orchestrator (`start.sh`)
 
 ```bash
 ./start.sh              # ▶ Inicia todos los servicios
@@ -154,33 +154,33 @@ python3 fix_shade_colors.py --apply  # aplicar cambios
 ./start.sh creds        # 🔑 Credenciales de prueba por rol
 ```
 
-### Inicio nativo
+### Native start
 
-Desde la raíz del proyecto: `./ops/native.sh start`.
-Requiere Go, Node/npm, curl, setsid, ss, MongoDB con replica set, mongosh,
-Redis (`redis-cli`/`redis-server`) o Valkey (`valkey-cli`/`valkey-server`); Meilisearch necesita un servicio accesible o su binario local.
-Authentik debe estar disponible en las URLs configuradas en `glamour-go/.env`.
-Las dependencias npm de los frontends se instalan solas (`npm ci`) si faltan o si
-cambió el `package-lock.json`; `NATIVE_NPM_INSTALL=0` lo desactiva.
+From the project root: `./ops/native.sh start`.
+It requires Go, Node/npm, curl, setsid, ss, MongoDB with a replica set, mongosh,
+Redis (`redis-cli`/`redis-server`) or Valkey (`valkey-cli`/`valkey-server`); Meilisearch needs a reachable service or its local binary.
+Authentik must be available at the URLs configured in `glamour-go/.env`.
+The frontends' npm dependencies install themselves (`npm ci`) if they are missing or if
+`package-lock.json` changed; `NATIVE_NPM_INSTALL=0` disables it.
 
-El modo nativo usa los puertos 6010, 6001, 3000–3002 y 3101–3102.
-Si el stack Docker ocupa esos puertos, ejecuta `./ops/start.sh stop` antes
-para cambiar de modo. El lanzador no detiene procesos ajenos automáticamente.
-Admin y POS usan proxies directos a los backends mediante `GLAMOUR_NATIVE=1`.
-Antes de iniciar la aplicación, el lanzador sincroniza todo el catálogo desde MongoDB
-hacia Meilisearch y espera su confirmación para evitar búsquedas incompletas.
-El arranque verifica HTTP y termina con error si un servicio falla;
-los logs quedan en `logs/native/`. `./ops/native.sh stop` detiene los procesos
-iniciados, incluso si el arranque anterior quedó incompleto.
-api y pos se recompilan y reinician solos al guardar cambios en `glamour-go`
-(espera a que terminen los guardados en ráfaga y confirma `/health`); si no compila
-sigue la versión anterior. `GO_RECARGA=0` vuelve a `go run`. Los logs rotan al
-superar `NATIVE_LOG_MAX_MB` (20 por defecto) y los PID se validan contra el
-instante de arranque del proceso para no confundir procesos ajenos tras reiniciar.
+Native mode uses ports 6010, 6001, 3000–3002 and 3101–3102.
+If the Docker stack holds those ports, run `./ops/start.sh stop` first
+to switch modes. The launcher does not stop foreign processes automatically.
+Admin and POS use direct proxies to the backends through `GLAMOUR_NATIVE=1`.
+Before starting the application, the launcher syncs the whole catalog from MongoDB
+into Meilisearch and waits for its confirmation to avoid incomplete searches.
+Startup checks HTTP and exits with an error if a service fails;
+the logs stay in `logs/native/`. `./ops/native.sh stop` stops the processes
+that were started, even if the previous startup was left incomplete.
+api and pos rebuild and restart by themselves when changes are saved in `glamour-go`
+(it waits for burst saves to finish and confirms `/health`); if it does not compile
+the previous version keeps running. `GO_RECARGA=0` goes back to `go run`. The logs rotate when
+they exceed `NATIVE_LOG_MAX_MB` (20 by default) and PIDs are validated against the
+process start time so foreign processes are not mistaken for ours after a reboot.
 
-Validación del lanzador: `python3 -m unittest discover -s ops/tests -p test_native.py`.
+Launcher validation: `python3 -m unittest discover -s ops/tests -p test_native.py`.
 
-### Orden de inicio
+### Startup order
 
 ```
 MongoDB nativo → Redis → Meilisearch → mock Mercado Pago → API + POS → Storefront → Admin → POS Frontend
@@ -188,11 +188,11 @@ MongoDB nativo → Redis → Meilisearch → mock Mercado Pago → API + POS →
 
 ---
 
-## 📊 Marcas Importadas
+## 📊 Imported Brands
 
-| 🏷 Marca | 📦 Productos | 🎨 Tonos | 🖼 Imágenes |
+| 🏷 Brand | 📦 Products | 🎨 Shades | 🖼 Images |
 |---|---|---|---|
-| **Atenea Profesional** | 228 | 417 | 1.790 |
+| **Atenea Profesional** | 228 | 417 | 1,790 |
 | **Elaya** | 86 | 206 | 325 |
 | **Anik Makeup** | 49 | 124 | 341 |
 | **Click Hair** | 34 | 57 | 170 |
@@ -209,6 +209,6 @@ MongoDB nativo → Redis → Meilisearch → mock Mercado Pago → API + POS →
 
 </div>
 
-## Producción
+## Production
 
-Instalación en cualquier servidor Ubuntu 22.04/24.04 (x86_64 o arm64, cualquier proveedor) con `produccion/install.sh`; la guía completa está en [`produccion/DESPLIEGUE_PRODUCCION.md`](produccion/DESPLIEGUE_PRODUCCION.md).
+Installation on any Ubuntu 22.04/24.04 server (x86_64 or arm64, any provider) with `produccion/install.sh`; the full guide is in [`produccion/DESPLIEGUE_PRODUCCION.md`](produccion/DESPLIEGUE_PRODUCCION.md).
