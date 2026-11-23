@@ -124,7 +124,7 @@
 1	'Folio / Fecha'
 1	'Folios Registrados'
 1	'Foto del recibo, o el PDF del banco · máx. 10 MB'
-3	'GLAMOUR'
+2	'GLAMOUR'
 1	'GLAMOUR POS'
 1	'GLAMOUR POS · Panel seguro'
 1	'GLAMOUR Print Agent'
