@@ -40,3 +40,6 @@ fromkeys
 urlparse
 screenshot
 screenshots
+searchbox
+crosshair
+recharts
