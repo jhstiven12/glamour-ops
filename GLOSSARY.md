@@ -83,6 +83,15 @@ Rules:
 | etiquetadora | label printer | |
 | agente de impresión | print agent | |
 | emparejar | pair | |
+| tiquetera | receipt printer | |
+| caja (el computador del POS) | till | |
+| plantilla / maqueta | template / layout | |
+| legalizar | legalize | |
+| sede | site | |
+| colchón | cushion | |
+| franja | time slot | |
+| tramo | bucket (ranges) / segment (print) | |
+| bimestre | bimester | |
 | tono (estilo visual de un componente) | tone | a product's tono is shade |
 
 ## Generic
