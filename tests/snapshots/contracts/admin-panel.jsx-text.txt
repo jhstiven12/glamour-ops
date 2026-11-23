@@ -486,7 +486,7 @@
 1	'Foto del operador'
 1	'Fotos'
 1	'Frente a'
-5	'GLAMOUR'
+6	'GLAMOUR'
 1	'GLAMOUR Admin'
 1	'GLAMOUR RETAIL CORP ©'
 1	'Gasto mínimo'
