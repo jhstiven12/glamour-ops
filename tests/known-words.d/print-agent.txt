@@ -18,3 +18,7 @@ feff
 websocket
 preflight
 uninstall
+logfile
+winres
+inno
+iscc
