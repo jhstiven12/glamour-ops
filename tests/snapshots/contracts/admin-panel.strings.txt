@@ -5411,7 +5411,7 @@
 1	'adm-lt-brand'
 1	'adm-lt-caret'
 3	'adm-lt-code'
-2	'adm-lt-codecell'
+2	'adm-lt-code-cell'
 1	'adm-lt-empty'
 1	'adm-lt-expand'
 3	'adm-lt-none'
