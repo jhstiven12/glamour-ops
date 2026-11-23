@@ -54,7 +54,7 @@ JSX_CODE = re.compile(
 
 
 CSS_RENAMES = Path(__file__).resolve().parent / "snapshots" / "css-renames"
-CSS_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+CSS_TOKEN = re.compile(r"(?:--)?[A-Za-z_][A-Za-z0-9_-]*")
 
 
 def css_renames(repo):

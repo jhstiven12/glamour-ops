@@ -11,3 +11,7 @@ keycap
 unassign
 screenshot
 luminance
+textarea
+scrollbar
+overline
+guilloche
