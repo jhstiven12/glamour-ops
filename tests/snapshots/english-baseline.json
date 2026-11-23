@@ -9,7 +9,7 @@
   },
   "admin-panel": {
     "paths": 0,
-    "identifiers": 324,
+    "identifiers": 3,
     "comments": 1,
     "test-names": 0,
     "logs": 0,
@@ -17,7 +17,7 @@
   },
   "pos-frontend": {
     "paths": 0,
-    "identifiers": 141,
+    "identifiers": 1,
     "comments": 3,
     "test-names": 0,
     "logs": 0,
@@ -25,7 +25,7 @@
   },
   "storefront-next": {
     "paths": 1,
-    "identifiers": 20,
+    "identifiers": 3,
     "comments": 19,
     "test-names": 1,
     "logs": 0,
@@ -37,14 +37,14 @@
     "comments": 5,
     "test-names": 0,
     "logs": 0,
-    "docs": 7
+    "docs": 6
   },
   "print-agent": {
-    "paths": 30,
-    "identifiers": 1639,
-    "comments": 733,
+    "paths": 1,
+    "identifiers": 0,
+    "comments": 8,
     "test-names": 0,
-    "logs": 14,
-    "docs": 1
+    "logs": 2,
+    "docs": 0
   }
 }

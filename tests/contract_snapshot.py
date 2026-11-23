@@ -43,6 +43,7 @@ GO_INTERNAL_OUTPUT = re.compile(
     r'(?:\.\s*(?:Msg|Msgf|Str|Strs|Int|Int64|Uint|Uint64|Bool|Dur|Time|Float64|Interface|Any|Stringer|Bytes|Hex|RawJSON|AnErr)'
     r'|fmt\.F?[Pp]rint(?:f|ln)?|log\.\w+|flag\.\w+)\((?:[^()"]|"")*$'
 )
+GO_IMPORT = re.compile(r'(?:^|\n)\s*import\s*(?:\((?:\s|""|[\w.]+)*|\s(?:[\w.]+\s+)?)$')
 JS_IGNORED_CONTEXT = re.compile(
     r'(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*|\bconsole\.\w+\([^()"]*|\bvi\.mock\(\s*)$'
 )
@@ -89,6 +90,8 @@ def snapshot_go(repo):
         if is_test(path.relative_to(ROOT)):
             continue
         for tail, value in strings_with_context(scan(read(path), ".go")):
+            if GO_IMPORT.search(tail):
+                continue
             for kind, tag in GO_TAG.findall(value):
                 tags[f"{kind}:{tag}"] += 1
             route = GO_ROUTE.search(tail)
