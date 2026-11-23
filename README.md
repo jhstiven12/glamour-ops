@@ -23,40 +23,14 @@ ops/
 ├── 📘 CLAUDE.md                    # Documento de arquitectura del sistema
 ├── 📘 README.md                    # Este archivo
 │
-├── 🛒 Scripts de Importación
-│   ├── import_atenea.py            # Atenea Profesional    → 228 prod · 417 tonos · 1790 imgs
-│   ├── import_elaya.py             # Elaya                 →  86 prod · 206 tonos ·  325 imgs
-│   ├── import_anikmakeup.py        # Anik Makeup           →  49 prod · 124 tonos ·  341 imgs
-│   ├── import_clickhair.py         # Click Hair            →  34 prod ·  57 tonos ·  170 imgs
-│   ├── import_origenbotanico.py    # Origen Botánico       →  21 prod ·  23 tonos ·   85 imgs
-│   ├── import_bloomshell.py        # Bloomshell (legado)   → WooCommerce Store API
-│   ├── import_samy.py              # Samy Cosmetics        → VTEX Catalog API
-│   ├── import_trendy_full.py       # Trendy Shop           → Playwright + VTEX
-│   └── import_vtex_all.py          # Trendy Shop           → VTEX API (todos)
-│
-├── 🎨 fix_shade_colors.py          # Corrección de hex de tonos (150+ colores ES+EN)
-│
 └── 📂 scripts/
-    ├── seed_product_images.js      # mongosh: imágenes Unsplash por categoría
-    ├── migrate_legacy_stock_movements.js
-    ├── gen-inventory-load-template.mjs # Plantilla Excel para carga de inventario
-    └── bench/                      # Scripts de benchmark
+    └── gen-inventory-load-template.mjs # Plantilla Excel para carga de inventario
 ```
 
 ## 📦 Operations Stack
 
 | 🐍 Script | 📡 Source | 🔌 DB driver |
 |---|---|---|
-| `import_atenea.py` | Shopify `products.json` | PyMongo |
-| `import_elaya.py` | WooCommerce + HTML scraping | PyMongo |
-| `import_anikmakeup.py` | Shopify `products.json` | PyMongo |
-| `import_clickhair.py` | Shopify `products.json` | PyMongo |
-| `import_origenbotanico.py` | Shopify `products.json` | PyMongo |
-| `import_bloomshell.py` | WooCommerce Store API | PyMongo |
-| `import_samy.py` | VTEX Catalog API | PyMongo |
-| `import_trendy_full.py` | Playwright + VTEX scraping | PyMongo |
-| `import_vtex_all.py` | VTEX Catalog API | PyMongo |
-| `fix_shade_colors.py` | MongoDB (read/write) | PyMongo |
 | `start.sh` | systemd + process mgmt | — |
 
 ## 🔗 Dependency
@@ -72,7 +46,7 @@ ops/
 
 ## 🛒 Import Scripts — Canonical Pattern
 
-Every script follows the same flow (defined by `import_samy.py`):
+The brand import scripts were removed on 2026-09-21 once the catalog was loaded. Any new import script follows the same flow:
 
 ```
 ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
@@ -90,7 +64,7 @@ Every script follows the same flow (defined by `import_samy.py`):
 | ✅ Feature | 📝 Detail |
 |---|---|
 | **Idempotent** | Safe re-run: upsert by `productCode`, merge of shade `_id`s |
-| **Dry-run** | `python3 import_x.py` → shows a summary without writing |
+| **Dry-run** | `python3 import_<brand>.py` → shows a summary without writing |
 | **Real shades** | Extracts Shopify variants, WooCommerce swatches, HTML `<select>` |
 | **Categorization** | ES+EN keyword mapping with word boundaries to avoid false positives |
 | **Local images** | Downloads with `ThreadPoolExecutor(8)`, UUID filenames, `/uploads/` paths |
@@ -100,38 +74,13 @@ Every script follows the same flow (defined by `import_samy.py`):
 
 ```bash
 # Dry-run — previsualiza sin modificar nada
-python3 import_atenea.py
+python3 import_<brand>.py
 
 # Apply — importa productos + descarga imágenes
-python3 import_atenea.py --apply
+python3 import_<brand>.py --apply
 
 # Apply sin imágenes — solo metadatos, mantiene hotlinks
-python3 import_atenea.py --apply --no-images
-```
-
----
-
-## 🎨 Shade Color Fix
-
-**Problem**: the catalog's 2,036 shades all had the same `#FF8C6B` (coral pink).  
-**Solution**: ES+EN dictionary of 150+ makeup colors + fallback by category.
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  ANTES:  2.036 tonos → 1 solo hex (#FF8C6B)               │
-│  AHORA:  2.036 tonos → 65 hex únicos                       │
-│                                                             │
-│  Ejemplos:                                                  │
-│    "BROWN"       → #6B4423   "Beige"     → #E8C9A8        │
-│    "BURGUNDY"    → #6B1F2B   "Espresso"  → #5C3A21        │
-│    "Porcelana"   → #F5E6D3   "Rosado"    → #E91E63        │
-│    "Amarillo"    → #F5C518   "Morado"    → #7B3F97        │
-└─────────────────────────────────────────────────────────────┘
-```
-
-```bash
-python3 fix_shade_colors.py          # dry-run
-python3 fix_shade_colors.py --apply  # aplicar cambios
+python3 import_<brand>.py --apply --no-images
 ```
 
 ---

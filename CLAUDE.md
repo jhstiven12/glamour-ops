@@ -30,9 +30,8 @@ GLAMOUR/
 ├── print-agent/             # Agente de impresión local (Go, servicio Windows)
 ├── ops/                     # Scripts de importación, fix, orquestador
 ├── auth-poc/                # Bootstrap Authentik (IdP OIDC)
-├── backend/                 # → symlink a uploads (archivos estáticos)
-├── logs/                    # Logs de ejecución
-└── _archived/               # Legado archivado (no tocar)
+├── uploads/                 # Archivos estáticos (imágenes de producto)
+└── logs/                    # Logs de ejecución
 ```
 
 ## 📦 Stack Real
@@ -90,7 +89,7 @@ GLAMOUR/
 5. **Nunca commitear secretos** — `.env` en `.gitignore` de cada repo.
 6. **Verificar antes de cerrar** — `go vet`, `npm run lint`, build.
 7. **Commits semánticos en inglés**: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
-8. **Imágenes de producto**: descargar a `backend/uploads/` con UUID, guardar `/uploads/<uuid>.ext`.
+8. **Imágenes de producto**: descargar a `uploads/` con UUID, guardar `/uploads/<uuid>.ext`.
 9. **Slugify**: replicar el algoritmo canónico de `glamour-go/pkg/slug/slug.go` (á→a, é→e, í→i, ó→o, ú→u, ñ→n).
 10. **Shades**: siempre generar `_id: ObjectId()` por tono (el frontend lo requiere) y preservar en upserts.
 
@@ -137,12 +136,6 @@ GLAMOUR/
 
 # Reindexar búsqueda (desde glamour-go/)
 go run ./cmd/reindex
-
-# Importar productos (desde ops/)
-python3 import_marca.py --apply
-
-# Corregir colores de tonos (desde ops/)
-python3 fix_shade_colors.py --apply
 
 # Sembrar datos iniciales (desde glamour-go/)
 go run ./cmd/seed-data

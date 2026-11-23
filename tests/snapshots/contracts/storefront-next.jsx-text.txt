@@ -375,7 +375,7 @@
 1	'Revocar la autorización'
 1	'Ritual'
 1	'SECCIÓN'
-2	'Saltar al contenido principal'
+1	'Saltar al contenido principal'
 1	'Se incluirá una tarjeta regalo en tu pedido'
 1	'Seguimiento de pedidos:'
 1	'Seguir comprando'

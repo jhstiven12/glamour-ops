@@ -69,13 +69,17 @@ running() {
 }
 
 # Keeps the logs from growing without limit between starts: once over
-# NATIVE_LOG_MAX_MB a copy (.1) is kept and a new one is started.
+# NATIVE_LOG_MAX_MB the tail of it is kept as a copy (.1), itself capped at
+# that size, and a new one is started.
 rotate_log() {
   local file limit
   file=$(log_file "$1")
   limit=$(( ${NATIVE_LOG_MAX_MB:-20} * 1024 * 1024 ))
   [[ -f "$file" ]] || return 0
-  (( $(stat -c %s "$file" 2>/dev/null || echo 0) > limit )) && mv -f "$file" "$file.1"
+  if (( $(stat -c %s "$file" 2>/dev/null || echo 0) > limit )); then
+    tail -c "$(( limit > 0 ? limit : 1048576 ))" "$file" > "$file.1"
+    rm -f "$file"
+  fi
   return 0
 }
 

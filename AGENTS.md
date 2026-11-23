@@ -29,9 +29,8 @@ GLAMOUR/
 ├── pos-frontend/            # Punto de venta (React 18, Vite)
 ├── ops/                     # Scripts de importación, fix, orquestador
 ├── auth-poc/                # Bootstrap Authentik (IdP OIDC)
-├── backend/                 # → symlink a uploads (archivos estáticos)
-├── logs/                    # Logs de ejecución
-└── _archived/               # Legado archivado (no tocar)
+├── uploads/                 # Archivos estáticos (imágenes de producto)
+└── logs/                    # Logs de ejecución
 ```
 
 ## 📦 Stack Real (actualizado)
@@ -69,8 +68,8 @@ GLAMOUR/
 5. **Nunca commitear secretos** — `.env` en `.gitignore`.
 6. **Verificar antes de cerrar** — correr lint, tests, build.
 7. **Commits semánticos en inglés**: `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
-8. **Importaciones**: seguir el patrón canónico de `import_atenea.py`.
-9. **Imágenes de producto**: descargar a `backend/uploads/` con UUID, guardar `/uploads/<uuid>.ext`.
+8. **Importaciones**: seguir el patrón canónico descrito en `ops/README.md` (fetch → extract → map → download → upsert).
+9. **Imágenes de producto**: descargar a `uploads/` con UUID, guardar `/uploads/<uuid>.ext`.
 10. **Slugify**: replicar el algoritmo canónico con soporte de acentos (á→a, é→e, í→i, ó→o, ú→u, ñ→n).
 
 ## 🧪 Convenciones
