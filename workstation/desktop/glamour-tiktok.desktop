@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TikTok
+Comment=TikTok de la tienda
+Exec=/usr/local/bin/glamour-app tiktok
+Icon=glamour-tiktok
+Terminal=false
+Categories=Network;
+StartupWMClass=@WM_CLASS@
+StartupNotify=true

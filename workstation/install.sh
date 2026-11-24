@@ -41,8 +41,11 @@ DOCK_EXTENSION=dash-to-dock@micxgx.gmail.com
 OFFICE_APP=org.onlyoffice.desktopeditors
 BRAVE_REPO=https://brave-browser-rpm-release.s3.brave.com/brave-browser.repo
 AGENT_UNIT=glamour-print-agent.service
-APPS=(pos admin music)
+APPS=(pos admin music whatsapp instagram tiktok)
 MUSIC_URL="https://music.youtube.com/"
+WHATSAPP_URL="https://web.whatsapp.com/"
+INSTAGRAM_URL="https://www.instagram.com/"
+TIKTOK_URL="https://www.tiktok.com/"
 
 LOGIN="caja"
 FULL_NAME=""
@@ -177,6 +180,9 @@ app_url() {
     pos) printf '%s' "$POS_URL" ;;
     admin) printf '%s' "$ADMIN_URL" ;;
     music) printf '%s' "$MUSIC_URL" ;;
+    whatsapp) printf '%s' "$WHATSAPP_URL" ;;
+    instagram) printf '%s' "$INSTAGRAM_URL" ;;
+    tiktok) printf '%s' "$TIKTOK_URL" ;;
   esac
 }
 
@@ -257,7 +263,8 @@ collect_answers() {
  • Escritorio con barra de aplicaciones abajo
  • GLAMOUR POS → $POS_URL
  • GLAMOUR Admin → $ADMIN_URL
- • Brave, música y OnlyOffice
+ • WhatsApp, Instagram, TikTok y música
+ • Brave y OnlyOffice
  • Agente de impresoras
  • $( ((AUTO_SIGN_IN)) && echo 'Entra directo al encender' || echo 'Pide contraseña al encender')
 
@@ -406,7 +413,8 @@ EOF
 }
 
 dock_favorites() {
-  local -a entries=(glamour-pos.desktop glamour-admin.desktop glamour-music.desktop
+  local -a entries=(glamour-pos.desktop glamour-admin.desktop glamour-whatsapp.desktop
+                    glamour-instagram.desktop glamour-tiktok.desktop glamour-music.desktop
                     "$(browser_entry)" "$OFFICE_APP.desktop" org.gnome.Nautilus.desktop)
   [[ -e /usr/share/applications/glamour-print-agent.desktop ]] && entries+=(glamour-print-agent.desktop)
   local list="" entry

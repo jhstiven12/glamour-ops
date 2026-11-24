@@ -5,6 +5,7 @@ the admin panel and a cashier in the POS, and who does not use Linux.
 
 It leaves a standard (non-administrator) account with a GNOME desktop, a
 floating dock at the bottom and these shortcuts: GLAMOUR POS, GLAMOUR Admin,
+WhatsApp, Instagram, TikTok,
 music (YouTube Music), Brave, OnlyOffice, files and the print agent.
 
 ## Build
@@ -47,7 +48,7 @@ unattended use; `bash glamour-workstation-1.0.0.run --help` lists them.
 
 ## Notes
 
-- The POS, admin and music windows each use their own Brave profile under
+- The POS, admin, WhatsApp, Instagram, TikTok and music windows each use their own Brave profile under
   `~/.local/share/glamour-workstation/`. The HTTP cache goes to the session's
   memory folder (`/run/user/<uid>/glamour-workstation-cache`) and disappears on
   logout; cookies stay, so the person remains signed in.

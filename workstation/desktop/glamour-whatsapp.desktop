@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=WhatsApp
+Comment=Mensajes con clientes
+Exec=/usr/local/bin/glamour-app whatsapp
+Icon=glamour-whatsapp
+Terminal=false
+Categories=Network;
+StartupWMClass=@WM_CLASS@
+StartupNotify=true

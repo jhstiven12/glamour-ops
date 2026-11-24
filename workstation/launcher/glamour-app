@@ -7,6 +7,9 @@ CONFIG=/etc/glamour-workstation/config
 POS_URL=""
 ADMIN_URL=""
 MUSIC_URL="https://music.youtube.com/"
+WHATSAPP_URL="https://web.whatsapp.com/"
+INSTAGRAM_URL="https://www.instagram.com/"
+TIKTOK_URL="https://www.tiktok.com/"
 # shellcheck source=/dev/null
 [[ -r "$CONFIG" ]] && . "$CONFIG"
 
@@ -15,7 +18,10 @@ case "$app" in
   pos) url=$POS_URL ;;
   admin) url=$ADMIN_URL ;;
   music) url=$MUSIC_URL ;;
-  *) echo "uso: glamour-app {pos|admin|music}" >&2; exit 2 ;;
+  whatsapp) url=$WHATSAPP_URL ;;
+  instagram) url=$INSTAGRAM_URL ;;
+  tiktok) url=$TIKTOK_URL ;;
+  *) echo "uso: glamour-app {pos|admin|music|whatsapp|instagram|tiktok}" >&2; exit 2 ;;
 esac
 [[ -n "$url" ]] || { echo "glamour-app: falta la dirección de «$app» en $CONFIG" >&2; exit 1; }
 
