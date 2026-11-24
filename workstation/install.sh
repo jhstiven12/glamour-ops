@@ -431,7 +431,7 @@ dock_favorites() {
 }
 
 # The look: always dark and spare. A small blurred dock, a translucent top bar
-# with only the clock and the status menu, window buttons on the left, Inter.
+# with only the clock and the status menu, window buttons on the right, Inter.
 configure_desktop() {
   as_user dbus-run-session -- dconf load / 2>/dev/null <<EOF || PENDING+=("No se pudo aplicar la configuración del escritorio.")
 [org/gnome/shell]
@@ -500,7 +500,7 @@ picture-options='zoom'
 picture-uri='file://$BACKGROUND'
 
 [org/gnome/desktop/wm/preferences]
-button-layout='close,minimize,maximize:appmenu'
+button-layout='appmenu:minimize,maximize,close'
 titlebar-font='Inter Semi-Bold 11'
 
 [org/gnome/mutter]
