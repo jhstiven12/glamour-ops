@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Excel
+Comment=Hojas de cálculo (OnlyOffice)
+Exec=/usr/bin/flatpak run --command=desktopeditors org.onlyoffice.desktopeditors --new:cell
+Icon=glamour-excel
+Terminal=false
+Categories=Office;
+StartupNotify=true

@@ -41,13 +41,14 @@ ICON_THEME_DIR=/usr/share/icons/$ICON_THEME
 BACKGROUND_DIR=/usr/share/backgrounds/glamour
 BACKGROUND=$BACKGROUND_DIR/wallpaper.jpg
 GDM_CONF=/etc/gdm/custom.conf
-SHELL_EXTENSIONS=(dash-to-dock@micxgx.gmail.com blur-my-shell@aunetx just-perfection-desktop@just-perfection)
+SHELL_EXTENSIONS=(dash-to-dock@micxgx.gmail.com blur-my-shell@aunetx)
 OFFICE_APP=org.onlyoffice.desktopeditors
 CHROME_SOURCE=/etc/yum.repos.d/google-chrome.repo
 CHROME_POLICY=/etc/opt/chrome/policies/managed/glamour-workstation.json
 AD_BLOCKER="ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx"
 AGENT_UNIT=glamour-print-agent.service
 APPS=(pos admin whatsapp instagram tiktok chatgpt youtube printers)
+OFFICE_SHORTCUTS=(word excel powerpoint)
 WHATSAPP_URL="https://web.whatsapp.com/"
 INSTAGRAM_URL="https://www.instagram.com/"
 TIKTOK_URL="https://www.tiktok.com/"
@@ -268,7 +269,7 @@ collect_answers() {
   say "    POS          $POS_URL"
   say "    Panel        $ADMIN_URL"
   say "    Apps         WhatsApp, Instagram, TikTok, ChatGPT, YouTube"
-  say "    Programas    Google Chrome, OnlyOffice, agente de impresoras"
+  say "    Programas    Google Chrome, Word/Excel/PowerPoint (OnlyOffice), impresoras"
   say "    Al encender  $( ((AUTO_SIGN_IN)) && echo 'entra directo' || echo 'pide contraseña')"
   say ""
   say "    ${DIM}Tarda entre 5 y 15 minutos según la conexión.${RESET}"
@@ -294,7 +295,7 @@ install_packages() {
   local package
   for package in gnome-shell gnome-session gdm nautilus glibc-langpack-es flatpak curl dbus-daemon dconf \
                  gnome-shell-extension-dash-to-dock gnome-shell-extension-blur-my-shell \
-                 gnome-shell-extension-just-perfection rsms-inter-fonts; do
+                 rsms-inter-fonts; do
     rpm -q "$package" >/dev/null 2>&1 || missing+=("$package")
   done
   ((${#missing[@]})) || return 0
@@ -397,7 +398,7 @@ install_office() {
 install_files() {
   install -D -m 0755 "$DIR/launcher/glamour-app" "$LAUNCHER"
   local app
-  for app in "${APPS[@]}"; do
+  for app in "${APPS[@]}" "${OFFICE_SHORTCUTS[@]}"; do
     install -D -m 0644 "$DIR/assets/glamour-$app.svg" "$ICON_DIR/glamour-$app.svg"
   done
   gtk-update-icon-cache -q -f /usr/share/icons/hicolor >/dev/null 2>&1
@@ -427,6 +428,9 @@ EOF
       >"$applications/glamour-$app.desktop"
     chown "$LOGIN:$(id -gn "$LOGIN")" "$applications/glamour-$app.desktop"
     chmod 0644 "$applications/glamour-$app.desktop"
+  done
+  for app in "${OFFICE_SHORTCUTS[@]}"; do
+    install -m 0644 -o "$LOGIN" -g "$(id -gn "$LOGIN")" "$DIR/desktop/glamour-$app.desktop" "$applications/"
   done
   # Same id as Chrome's own launcher, so this one replaces it for the account
   # and plain Chrome also starts with the flags that keep its storage small.
@@ -462,7 +466,8 @@ dock_favorites() {
   local -a entries=(org.gnome.Nautilus.desktop glamour-pos.desktop glamour-admin.desktop
                     glamour-whatsapp.desktop glamour-instagram.desktop glamour-tiktok.desktop
                     glamour-chatgpt.desktop glamour-youtube.desktop
-                    google-chrome.desktop "$OFFICE_APP.desktop" glamour-printers.desktop)
+                    google-chrome.desktop glamour-word.desktop glamour-excel.desktop
+                    glamour-powerpoint.desktop glamour-printers.desktop)
   quoted_list "${entries[@]}"
 }
 
@@ -513,19 +518,6 @@ static-blur=true
 blur=true
 override-background=true
 static-blur=true
-
-[org/gnome/shell/extensions/just-perfection]
-clock-menu-position=1
-clock-menu-position-offset=20
-activities-button=false
-keyboard-layout=false
-accessibility-menu=false
-quick-settings-dark-mode=false
-world-clock=false
-weather=false
-window-demands-attention-focus=true
-startup-status=0
-support-notifier-type=0
 
 [org/gnome/desktop/background]
 picture-uri='file://$BACKGROUND'
@@ -602,7 +594,7 @@ verify() {
     check "iconos estilo macOS" setting_has /org/gnome/desktop/interface/icon-theme "$ICON_THEME"
   fi
   local app
-  for app in "${APPS[@]}"; do
+  for app in "${APPS[@]}" "${OFFICE_SHORTCUTS[@]}"; do
     check "acceso $app" test -f "$home/.local/share/applications/glamour-$app.desktop"
   done
   check "lanzador de las apps" test -x "$LAUNCHER"

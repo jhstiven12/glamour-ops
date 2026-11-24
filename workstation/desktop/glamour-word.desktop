@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Word
+Comment=Documentos de texto (OnlyOffice)
+Exec=/usr/bin/flatpak run --command=desktopeditors org.onlyoffice.desktopeditors --new:word
+Icon=glamour-word
+Terminal=false
+Categories=Office;
+StartupWMClass=ONLYOFFICE
+StartupNotify=true

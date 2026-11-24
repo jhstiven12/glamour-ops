@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PowerPoint
+Comment=Presentaciones (OnlyOffice)
+Exec=/usr/bin/flatpak run --command=desktopeditors org.onlyoffice.desktopeditors --new:slide
+Icon=glamour-powerpoint
+Terminal=false
+Categories=Office;
+StartupNotify=true
