@@ -23,3 +23,7 @@ produccion/generado/
 !produccion/authentik/media/public/*.png
 !produccion/authentik/media/public/*.jpg
 !produccion/authentik/custom-templates/if/*.html
+
+# Workstation installer
+workstation/dist/
+!workstation/assets/wallpaper.jpg

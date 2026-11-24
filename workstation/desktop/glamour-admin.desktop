@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=GLAMOUR Admin
+Comment=Panel administrativo
+Exec=/usr/local/bin/glamour-app admin
+Icon=glamour-admin
+Terminal=false
+Categories=Office;
+StartupWMClass=@WM_CLASS@
+StartupNotify=true

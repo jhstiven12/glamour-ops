@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=GLAMOUR POS
+Comment=Punto de venta
+Exec=/usr/local/bin/glamour-app pos
+Icon=glamour-pos
+Terminal=false
+Categories=Office;
+StartupWMClass=@WM_CLASS@
+StartupNotify=true

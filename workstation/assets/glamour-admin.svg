@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B49CFF"/><stop offset=".48" stop-color="#7C3AED"/><stop offset="1" stop-color="#4533C9"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".92" cy=".98" r=".78">
+      <stop offset="0" stop-color="#22D3EE" stop-opacity=".62"/><stop offset="1" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shine" cx=".2" cy=".08" r=".85">
+      <stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".4"/><stop offset=".5" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#000" stop-opacity=".14"/>
+    </linearGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="20" y1="14" x2="46" y2="52">
+      <stop offset=".3" stop-color="#fff"/><stop offset="1" stop-color="#EDE6FF"/>
+    </linearGradient>
+    <filter id="lift" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="1.6" stdDeviation="1.7" flood-color="#4A1FA8" flood-opacity=".42"/></filter>
+    <clipPath id="tile"><rect width="64" height="64" rx="15"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="64" height="64" fill="url(#bg)"/>
+    <rect width="64" height="64" fill="url(#glow)"/>
+    <rect width="64" height="64" fill="url(#shine)"/>
+  </g>
+  <rect x=".6" y=".6" width="62.8" height="62.8" rx="14.4" fill="none" stroke="url(#rim)" stroke-width=".9"/>
+  <g transform="translate(32 32) scale(1) translate(-32 -32)" filter="url(#lift)"><path d="M43.44 22.01A14.6 14.6 0 1 0 47.40 32.6H34.4" fill="none" stroke="url(#ink)" stroke-width="7.6" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>
