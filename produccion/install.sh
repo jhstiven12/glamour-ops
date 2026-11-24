@@ -29,6 +29,7 @@ GO_ENV="$ROOT/glamour-go/.env"
 CREDENTIALS_FILE="/root/glamour-credenciales.txt"
 GENERATED="$HERE/generado"
 LOG="/var/log/glamour-instalacion.log"
+API_UID=10001
 COMPOSE=(docker compose --project-directory "$HERE" --env-file "$SECRETS_FILE" -f "$HERE/docker-compose.prod.yml")
 
 # ── Utilities ──────────────────────────────────────────────────────────────
@@ -400,6 +401,7 @@ step_5() {
   info "ops (this repo) is used as it is in $OPS ($(git -C "$OPS" rev-parse --short HEAD 2>/dev/null || echo 'no git'))"
   mkdir -p "$ROOT/uploads"
   chmod 755 "$ROOT/uploads"
+  chown -R "$API_UID:$API_UID" "$ROOT/uploads"
 }
 
 step_6() {

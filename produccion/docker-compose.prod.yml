@@ -264,6 +264,10 @@ services:
       dockerfile: Dockerfile
     image: glamour-api:prod
     container_name: glamour-api
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     mem_limit: 256m
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -294,6 +298,10 @@ services:
     # Misma imagen que glamour-api (la construye ese servicio): nunca se descarga.
     pull_policy: never
     container_name: glamour-pos
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     mem_limit: 256m
     command: ["/app/glamour-pos"]
     extra_hosts:
@@ -340,6 +348,10 @@ services:
         NEXT_PUBLIC_WHATSAPP_CHECKOUT_NUMBER: ${WHATSAPP_CHECKOUT_NUMBER:-}
     image: glamour-storefront:prod
     container_name: glamour-storefront
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     mem_limit: 384m
     environment:
       NODE_ENV: production
