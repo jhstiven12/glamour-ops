@@ -163,6 +163,20 @@ as_user() {
   runuser -u "$LOGIN" -- env -i HOME="$(user_home)" USER="$LOGIN" LOGNAME="$LOGIN" \
     PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 "$@"
 }
+# Runs a settings command as the user. While the account is signed in, the
+# running session owns its settings and overwrites anything written behind its
+# back, so the command has to go through that session's own bus.
+user_settings() {
+  local runtime
+  runtime=/run/user/$(id -u "$LOGIN")
+  if [[ -S "$runtime/bus" ]]; then
+    runuser -u "$LOGIN" -- env -i HOME="$(user_home)" USER="$LOGIN" LOGNAME="$LOGIN" \
+      PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR="$runtime" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" "$@"
+  else
+    as_user dbus-run-session -- "$@"
+  fi
+}
 origin_of() { printf '%s' "$1" | sed -E 's#^(https?://[^/]+).*#\1#'; }
 
 app_url() {
@@ -455,7 +469,7 @@ dock_favorites() {
 # The look: always dark and spare. A small blurred dock, a translucent top bar
 # with only the clock and the status menu, window buttons on the right, Inter.
 configure_desktop() {
-  as_user dbus-run-session -- dconf load / 2>/dev/null <<EOF || PENDING+=("No se pudo aplicar la configuración del escritorio.")
+  user_settings dconf load / 2>/dev/null <<EOF || PENDING+=("No se pudo aplicar la configuración del escritorio.")
 [org/gnome/shell]
 enabled-extensions=$(quoted_list "${SHELL_EXTENSIONS[@]}")
 disable-user-extensions=false
@@ -577,7 +591,7 @@ verify() {
     else printf '    %s✗%s %s\n' "$RED" "$RESET" "$what" >&3; PENDING+=("Falló: $what"); failures=$((failures + 1)); fi
   }
   not_admin() { ! id -nG "$LOGIN" | tr ' ' '\n' | grep -qx wheel; }
-  setting_has() { as_user dbus-run-session -- dconf read "$1" 2>/dev/null | grep -q -- "$2"; }
+  setting_has() { user_settings dconf read "$1" 2>/dev/null | grep -q -- "$2"; }
   check "usuario $LOGIN creado" id "$LOGIN"
   check "usuario sin permisos de administrador" not_admin
   check "sesión GNOME para $LOGIN" grep -q '^Session=gnome$' "/var/lib/AccountsService/users/$LOGIN"
@@ -648,7 +662,7 @@ uninstall() {
       home=$(user_home)
       rm -f "$home"/.local/share/applications/glamour-*.desktop "$home/.local/share/applications/google-chrome.desktop" \
             "$home/.config/user-tmpfiles.d/glamour-workstation.conf"
-      as_user dbus-run-session -- dconf reset -f /org/gnome/shell/extensions/dash-to-dock/ 2>/dev/null
+      user_settings dconf reset -f /org/gnome/shell/extensions/dash-to-dock/ 2>/dev/null
       log "accesos de $LOGIN quitados; el usuario no lo creó este instalador y se conserva"
     fi
   fi
@@ -759,7 +773,7 @@ repair_desktop() {
     configure_desktop
   } >>"$LOG" 2>&1
   if ((${#PENDING[@]})); then notify "No se pudo reparar: ${PENDING[*]}"; return 1; fi
-  notify "Accesos y escritorio de «$LOGIN» reparados. Se ven al volver a iniciar sesión."
+  notify "Accesos y escritorio de «$LOGIN» reparados. Si algo no cambia, cierra la sesión y vuelve a entrar."
 }
 
 printer_setup() {

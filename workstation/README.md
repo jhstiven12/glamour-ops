@@ -24,7 +24,7 @@ carries everything, including the print agent installer taken from
 Copy the `.sh` file to the PC and run it from a terminal:
 
 ```bash
-sudo bash glamour-workstation-1.3.0.sh
+sudo bash glamour-workstation-1.3.1.sh
 ```
 
 It opens a menu in the terminal:
@@ -39,7 +39,7 @@ It opens a menu in the terminal:
 | Desinstalar | removes the account (after confirming) and what was installed for it |
 
 Every option also has a flag for unattended use;
-`bash glamour-workstation-1.3.0.sh --help` lists them. Step output goes to
+`bash glamour-workstation-1.3.1.sh --help` lists them. Step output goes to
 `/var/log/glamour-workstation.log`.
 
 ## What it does not do
