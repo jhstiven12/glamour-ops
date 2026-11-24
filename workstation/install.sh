@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Prepares a Fedora Workstation PC for a branch employee (operator in the admin
-# panel, cashier in the POS): a standard user with a GNOME desktop, a macOS-like
-# dock with the GLAMOUR apps, Brave, OnlyOffice and the print agent.
+# panel, cashier in the POS): a standard user with a macOS-like GNOME desktop,
+# a dock with the GLAMOUR apps, Google Chrome, OnlyOffice and the print agent.
 #
-#   sudo ./install.sh                         # menu: install, change addresses, repair…
+#   sudo ./install.sh                         # terminal menu
 #   sudo ./install.sh --user caja --name "Caja Centro" --password-file /root/pw \
 #        --pos https://pos.midominio.com --admin https://admin.midominio.com/admin --yes
 #   sudo ./install.sh --check | --repair | --printer | --uninstall [--purge]   (with --user)
@@ -19,11 +19,12 @@
 #   --timezone <zone>       default America/Bogota
 #   --existing-user         allow configuring an account this installer did not create
 #   --no-agent              skip the print agent
+#   --no-ad-blocker         do not force the ad blocker into Chrome (it is a
+#                           system policy: it reaches every account on the PC)
 #   --yes                   no questions; fails if something required is missing
-#   --text                  menu and questions in the terminal, without windows
 #   --uninstall             remove what this installer set up for --user
-#   --purge                 with --uninstall: also remove Brave, OnlyOffice and the agent
-#                           when this installer was the one that installed them
+#   --purge                 with --uninstall: also remove Chrome, OnlyOffice and the
+#                           agent when this installer was the one that installed them
 #
 # Safe to run again: every step checks what is already in place.
 set -uo pipefail
@@ -32,22 +33,27 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR=/var/lib/glamour-workstation
 CONFIG_DIR=/etc/glamour-workstation
 CONFIG_FILE=$CONFIG_DIR/config
+LOG=/var/log/glamour-workstation.log
 LAUNCHER=/usr/local/bin/glamour-app
 ICON_DIR=/usr/share/icons/hicolor/scalable/apps
-BACKGROUND_DIR=/usr/share/backgrounds/glamour
 ICON_THEME=WhiteSur
 ICON_THEME_DIR=/usr/share/icons/$ICON_THEME
+BACKGROUND_DIR=/usr/share/backgrounds/glamour
 BACKGROUND=$BACKGROUND_DIR/wallpaper.jpg
 GDM_CONF=/etc/gdm/custom.conf
-DOCK_EXTENSION=dash-to-dock@micxgx.gmail.com
+SHELL_EXTENSIONS=(dash-to-dock@micxgx.gmail.com blur-my-shell@aunetx just-perfection-desktop@just-perfection)
 OFFICE_APP=org.onlyoffice.desktopeditors
-BRAVE_REPO=https://brave-browser-rpm-release.s3.brave.com/brave-browser.repo
+CHROME_SOURCE=/etc/yum.repos.d/google-chrome.repo
+CHROME_POLICY=/etc/opt/chrome/policies/managed/glamour-workstation.json
+AD_BLOCKER="ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx"
 AGENT_UNIT=glamour-print-agent.service
-APPS=(pos admin music whatsapp instagram tiktok)
+APPS=(pos admin whatsapp instagram tiktok chatgpt youtube music)
 MUSIC_URL="https://music.youtube.com/"
 WHATSAPP_URL="https://web.whatsapp.com/"
 INSTAGRAM_URL="https://www.instagram.com/"
 TIKTOK_URL="https://www.tiktok.com/"
+ASSISTANT_URL="https://chatgpt.com/"
+VIDEO_URL="https://www.youtube.com/"
 
 LOGIN="caja"
 FULL_NAME=""
@@ -60,24 +66,28 @@ WALLPAPER=""
 TIMEZONE="America/Bogota"
 EXISTING_USER=0
 WITH_AGENT=1
+WITH_AD_BLOCKER=1
 ASSUME_YES=0
 PURGE=0
 ACTION=""
-TEXT_ONLY=0
-PROGRESS_FD=""
 PENDING=()
+STEP_INDEX=0
+STEP_TOTAL=9
 
-log() { printf '\033[1;35m[glamour]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[glamour]\033[0m %s\n' "$*"; }
-fail() {
-  printf '\033[1;31m[glamour][error]\033[0m %s\n' "$*" >&2
-  if gui; then dialog --error --title="GLAMOUR" --width=420 --text="$*"; fi
-  exit 1
-}
+BOLD=$'\033[1m'; DIM=$'\033[2m'; PINK=$'\033[1;35m'; GREEN=$'\033[32m'; RED=$'\033[31m'; YELLOW=$'\033[33m'; RESET=$'\033[0m'
+
+# The terminal the person is looking at. Step output goes to the log, so
+# messages for the person are written here.
+exec 3>&1
+
+say() { printf '%s\n' "$*" >&3; }
+log() { printf '  %s\n' "$*" >&3; }
+warn() { printf '  %s!%s %s\n' "$YELLOW" "$RESET" "$*" >&3; }
+fail() { printf '\n  %s✗ %s%s\n\n' "$RED" "$*" "$RESET" >&3; exit 1; }
 
 ARGS=("$@")
 
-usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 need_value() { [[ $# -ge 2 ]] || { echo "$1 necesita un valor" >&2; exit 2; }; }
 
@@ -93,8 +103,8 @@ while [[ $# -gt 0 ]]; do
     --autologin) AUTO_SIGN_IN=1; shift ;;
     --existing-user) EXISTING_USER=1; shift ;;
     --no-agent) WITH_AGENT=0; shift ;;
+    --no-ad-blocker) WITH_AD_BLOCKER=0; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
-    --text) TEXT_ONLY=1; shift ;;
     --uninstall) ACTION=uninstall; shift ;;
     --printer) ACTION=printer; shift ;;
     --check) ACTION=check; shift ;;
@@ -114,76 +124,35 @@ become_root() {
     exec sudo -- bash "$self" "$@"
   fi
   if command -v pkexec >/dev/null 2>&1; then
-    printf '\033[1;35m[glamour]\033[0m %s\n' "Esta cuenta no es administradora: escribe la contraseña de quien administra el equipo."
+    say "  Esta cuenta no es administradora: escribe la contraseña de quien administra el equipo."
     pkexec bash "$self" "$@"
     local status=$?
     ((status == 126 || status == 127)) || exit "$status"
   fi
-  printf '\033[1;31m[glamour][error]\033[0m %s\n' "Hace falta una cuenta administradora. Entra con ella y ejecuta: sudo bash $self" >&2
-  exit 1
+  fail "Hace falta una cuenta administradora. Entra con ella y ejecuta: sudo bash $self"
 }
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
   become_root "${ARGS[@]}"
 fi
 
-# ── Graphical dialogs ───────────────────────────────────────────────────────
-# The installer runs as root, but the dialogs belong to the desktop of whoever
-# called it, so zenity is started as that person inside their session.
-CALLER=${SUDO_USER:-}
-[[ -z "$CALLER" && -n "${PKEXEC_UID:-}" ]] && CALLER=$(id -un "$PKEXEC_UID" 2>/dev/null)
-CALLER_UID=""
-CALLER_DISPLAY=()
-GUI=0
-
-find_display() {
-  [[ -n "$CALLER" && "$CALLER" != root ]] || return 1
-  CALLER_UID=$(id -u "$CALLER" 2>/dev/null) || return 1
-  local runtime=/run/user/$CALLER_UID socket
-  socket=$(find "$runtime" -maxdepth 1 -name 'wayland-[0-9]*' ! -name '*.lock' 2>/dev/null | head -1)
-  if [[ -n "$socket" ]]; then
-    CALLER_DISPLAY=(XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$(basename "$socket")")
-  elif [[ -n "${DISPLAY:-}" ]]; then
-    CALLER_DISPLAY=(XDG_RUNTIME_DIR="$runtime" DISPLAY="$DISPLAY")
-  else
-    return 1
-  fi
-}
-
-gui() { ((GUI)); }
-dialog() { runuser -u "$CALLER" -- env "${CALLER_DISPLAY[@]}" zenity "$@" 2>/dev/null; }
-
-start_gui() {
-  ((ASSUME_YES || TEXT_ONLY)) && return 0
-  find_display || return 0
-  if ! command -v zenity >/dev/null 2>&1; then
-    log "preparando el asistente…"
-    dnf install -y -q zenity >/dev/null 2>&1 || return 0
-  fi
-  GUI=1
-}
-
+# ── Helpers ─────────────────────────────────────────────────────────────────
 ask() { # ask "question" [default] → answer on stdout
   local reply
   if ((ASSUME_YES)) || [[ ! -t 0 ]]; then printf '%s' "${2:-}"; return; fi
-  read -r -p "$1 " reply
+  read -r -p "  $1 " reply
   printf '%s' "${reply:-${2:-}}"
 }
 
 confirm() { # confirm "question" → 0 on yes
   ((ASSUME_YES)) && return 0
-  if gui; then dialog --question --title="GLAMOUR" --width=420 --text="$1"; return; fi
   [[ -t 0 ]] || return 1
   local reply
-  read -r -p "$1 [s/N] " reply
+  read -r -p "  $1 [s/N] " reply
   [[ "$reply" =~ ^[sSyY] ]]
 }
 
-step() { # step <percent> "what is happening"
-  log "$2"
-  [[ -n "$PROGRESS_FD" ]] && printf '%s\n# %s\n' "$1" "$2" >&"$PROGRESS_FD" 2>/dev/null
-  return 0
-}
+notify() { printf '\n  %s\n' "$1" >&3; }
 
 mark() { mkdir -p "$STATE_DIR" && touch "$STATE_DIR/$1"; }
 marked() { [[ -e "$STATE_DIR/$1" ]]; }
@@ -204,11 +173,13 @@ app_url() {
     whatsapp) printf '%s' "$WHATSAPP_URL" ;;
     instagram) printf '%s' "$INSTAGRAM_URL" ;;
     tiktok) printf '%s' "$TIKTOK_URL" ;;
+    chatgpt) printf '%s' "$ASSISTANT_URL" ;;
+    youtube) printf '%s' "$VIDEO_URL" ;;
   esac
 }
 
-# Brave names an app window after its address (host, "_", path with "/" as "_"),
-# and the dock ties a running window to its launcher through that name.
+# Chrome names an app window after its address (host, "_", path with "/" as
+# "_"), and the dock ties a running window to its launcher through that name.
 window_class() {
   local rest=${1#*://} host path
   host=${rest%%[/?#]*}
@@ -216,87 +187,79 @@ window_class() {
   path=${rest#"${rest%%[/?#]*}"}
   path=${path%%[?#]*}
   path=${path:-/}
-  printf 'brave-%s_%s-Default' "$host" "${path//\//_}"
+  printf 'chrome-%s_%s-Default' "$host" "${path//\//_}"
 }
 
 valid_login() { [[ "$1" =~ ^[a-z][a-z0-9_-]{1,30}$ ]]; }
 valid_url() { [[ "$1" =~ ^https?://[^[:space:]/]+ ]]; }
 
-# ── Wizard ──────────────────────────────────────────────────────────────────
-wizard_gui() {
-  local answer
-  answer=$(dialog --forms --title="GLAMOUR · Paso 1 de 3" --width=460 \
-    --text="¿Quién va a usar este equipo?" --separator=$'\t' \
-    --add-entry="Nombre (ej. Caja Centro)" \
-    --add-entry="Usuario del equipo [$LOGIN]" \
-    --add-password="Contraseña del equipo") || return 1
-  local typed_name typed_login typed_password
-  IFS=$'\t' read -r typed_name typed_login typed_password <<<"$answer"
-  FULL_NAME=${typed_name:-$FULL_NAME}
-  LOGIN=${typed_login:-$LOGIN}
-  PASSWORD=${typed_password:-$PASSWORD}
-  if dialog --question --title="GLAMOUR · Paso 1 de 3" --width=460 \
-      --text="¿Entrar al escritorio sin pedir contraseña al encender?\n\nCómodo para una caja. Cualquiera que encienda el equipo queda dentro." \
-      --ok-label="Sí, entrar directo" --cancel-label="No, pedir contraseña"; then
-    AUTO_SIGN_IN=1
-  fi
-  answer=$(dialog --forms --title="GLAMOUR · Paso 2 de 3" --width=520 \
-    --text="Direcciones del sistema, tal como se escriben en el navegador." --separator=$'\t' \
-    --add-entry="POS${POS_URL:+ [$POS_URL]}" \
-    --add-entry="Panel admin${ADMIN_URL:+ [$ADMIN_URL]}") || return 1
-  local typed_pos typed_admin
-  IFS=$'\t' read -r typed_pos typed_admin <<<"$answer"
-  POS_URL=${typed_pos:-$POS_URL}
-  ADMIN_URL=${typed_admin:-$ADMIN_URL}
+banner() {
+  local version="dev"
+  [[ -r "$DIR/VERSION" ]] && version=$(<"$DIR/VERSION")
+  {
+    printf '\n  %s╭────────────────────────────────────────────────╮%s\n' "$PINK" "$RESET"
+    printf '  %s│%s   %sGLAMOUR%s · Instalador del equipo   %s%-10s%s %s│%s\n' \
+      "$PINK" "$RESET" "$BOLD" "$RESET" "$DIM" "v$version" "$RESET" "$PINK" "$RESET"
+    printf '  %s╰────────────────────────────────────────────────╯%s\n\n' "$PINK" "$RESET"
+  } >&3
 }
 
-wizard_text() {
-  FULL_NAME=$(ask "Nombre de quien usa el equipo [${FULL_NAME:-Caja}]:" "${FULL_NAME:-Caja}")
-  LOGIN=$(ask "Usuario del equipo [$LOGIN]:" "$LOGIN")
-  if [[ -z "$PASSWORD" && -t 0 ]] && ! id "$LOGIN" >/dev/null 2>&1; then
-    read -r -s -p "Contraseña del equipo: " PASSWORD; echo
-  fi
-  [[ -n "$POS_URL" ]] || POS_URL=$(ask "Dirección del POS:" "")
-  [[ -n "$ADMIN_URL" ]] || ADMIN_URL=$(ask "Dirección del panel admin:" "")
+run_step() { # run_step "what is happening" function
+  STEP_INDEX=$((STEP_INDEX + 1))
+  printf '  %s[%d/%d]%s %s… ' "$DIM" "$STEP_INDEX" "$STEP_TOTAL" "$RESET" "$1" >&3
+  printf '\n== %s ==\n' "$1" >>"$LOG"
+  if "$2" >>"$LOG" 2>&1; then printf '%s✓%s\n' "$GREEN" "$RESET" >&3
+  else printf '%s✗%s\n' "$RED" "$RESET" >&3; fi
 }
 
+# ── Questions ───────────────────────────────────────────────────────────────
 collect_answers() {
   if [[ -n "$PASSWORD_FILE" ]]; then
     [[ -r "$PASSWORD_FILE" ]] || fail "no puedo leer $PASSWORD_FILE"
     IFS= read -r PASSWORD <"$PASSWORD_FILE"
   fi
-  if gui; then wizard_gui || return 1; elif ! ((ASSUME_YES)); then wizard_text; fi
+  if ! ((ASSUME_YES)); then
+    say "  ${BOLD}1 de 3 · ¿Quién va a usar este equipo?${RESET}"
+    FULL_NAME=$(ask "Nombre [${FULL_NAME:-Caja}]:" "${FULL_NAME:-Caja}")
+    LOGIN=$(ask "Usuario del equipo [$LOGIN]:" "$LOGIN")
+    if [[ -z "$PASSWORD" && -t 0 ]] && ! id "$LOGIN" >/dev/null 2>&1; then
+      local again
+      read -r -s -p "  Contraseña del equipo: " PASSWORD; echo
+      read -r -s -p "  Repite la contraseña: " again; echo
+      [[ "$PASSWORD" == "$again" ]] || { notify "Las contraseñas no coinciden. No se instaló nada."; return 1; }
+    fi
+    if confirm "¿Entrar al escritorio sin pedir contraseña al encender?"; then AUTO_SIGN_IN=1; fi
+    say ""
+    say "  ${BOLD}2 de 3 · Direcciones del sistema${RESET}"
+    POS_URL=$(ask "POS${POS_URL:+ [$POS_URL]}:" "$POS_URL")
+    ADMIN_URL=$(ask "Panel admin${ADMIN_URL:+ [$ADMIN_URL]}:" "$ADMIN_URL")
+  fi
   FULL_NAME=${FULL_NAME:-Caja}
 
-  valid_login "$LOGIN" || fail "El usuario «$LOGIN» no sirve: usa minúsculas, números y guiones, empezando por letra."
-  valid_url "$POS_URL" || fail "La dirección del POS debe empezar por http:// o https://"
-  valid_url "$ADMIN_URL" || fail "La dirección del panel debe empezar por http:// o https://"
+  valid_login "$LOGIN" || { notify "El usuario «$LOGIN» no sirve: usa minúsculas, números y guiones, empezando por letra."; return 1; }
+  valid_url "$POS_URL" || { notify "La dirección del POS debe empezar por http:// o https://"; return 1; }
+  valid_url "$ADMIN_URL" || { notify "La dirección del panel debe empezar por http:// o https://"; return 1; }
   if id "$LOGIN" >/dev/null 2>&1; then
     if ! marked "user-$LOGIN" && ! ((EXISTING_USER)); then
-      fail "El usuario «$LOGIN» ya existe y no lo creó este instalador. Elige otro nombre, o usa --existing-user si de verdad quieres cambiarle el escritorio."
+      notify "El usuario «$LOGIN» ya existe y no lo creó este instalador. Elige otro nombre, o usa --existing-user si de verdad quieres cambiarle el escritorio."
+      return 1
     fi
   else
-    [[ -n "$PASSWORD" ]] || fail "Falta la contraseña del usuario «$LOGIN»."
+    [[ -n "$PASSWORD" ]] || { notify "Falta la contraseña del usuario «$LOGIN»."; return 1; }
   fi
 
-  local summary="Se va a preparar este equipo para «$FULL_NAME» (usuario $LOGIN):
-
- • Escritorio con barra de aplicaciones abajo
- • GLAMOUR POS → $POS_URL
- • GLAMOUR Admin → $ADMIN_URL
- • WhatsApp, Instagram, TikTok y música
- • Brave y OnlyOffice
- • Agente de impresoras
- • $( ((AUTO_SIGN_IN)) && echo 'Entra directo al encender' || echo 'Pide contraseña al encender')
-
-Tarda entre 5 y 15 minutos según la conexión."
-  if gui; then
-    dialog --question --title="GLAMOUR · Paso 3 de 3" --width=520 --text="$summary" \
-      --ok-label="Instalar" --cancel-label="Cancelar" || return 1
-  else
-    printf '\n%s\n\n' "$summary"
-    confirm "¿Instalar?" || return 1
-  fi
+  say ""
+  say "  ${BOLD}3 de 3 · Resumen${RESET}"
+  say "    Persona      $FULL_NAME (usuario $LOGIN)"
+  say "    POS          $POS_URL"
+  say "    Panel        $ADMIN_URL"
+  say "    Apps         WhatsApp, Instagram, TikTok, ChatGPT, YouTube, música"
+  say "    Programas    Google Chrome, OnlyOffice, agente de impresoras"
+  say "    Al encender  $( ((AUTO_SIGN_IN)) && echo 'entra directo' || echo 'pide contraseña')"
+  say ""
+  say "    ${DIM}Tarda entre 5 y 15 minutos según la conexión.${RESET}"
+  say ""
+  confirm "¿Instalar?"
 }
 
 # ── Steps ───────────────────────────────────────────────────────────────────
@@ -315,8 +278,9 @@ check_system() {
 install_packages() {
   local -a missing=()
   local package
-  for package in gnome-shell gnome-session gdm nautilus gnome-shell-extension-dash-to-dock \
-                 glibc-langpack-es flatpak curl dbus-daemon dconf; do
+  for package in gnome-shell gnome-session gdm nautilus glibc-langpack-es flatpak curl dbus-daemon dconf \
+                 gnome-shell-extension-dash-to-dock gnome-shell-extension-blur-my-shell \
+                 gnome-shell-extension-just-perfection rsms-inter-fonts; do
     rpm -q "$package" >/dev/null 2>&1 || missing+=("$package")
   done
   ((${#missing[@]})) || return 0
@@ -327,7 +291,7 @@ install_packages() {
 
 create_user() {
   if id "$LOGIN" >/dev/null 2>&1; then
-    log "el usuario $LOGIN ya existe; se conserva su contraseña"
+    echo "user $LOGIN already exists; password kept"
   else
     useradd --create-home --shell /bin/bash --comment "$FULL_NAME" "$LOGIN" || fail "No se pudo crear el usuario $LOGIN."
     printf '%s:%s\n' "$LOGIN" "$PASSWORD" | chpasswd || fail "No se pudo fijar la contraseña."
@@ -347,6 +311,8 @@ EOF
   as_user mkdir -p "$home/.config"
   # Skips the first-run questionnaire of GNOME for this account.
   as_user sh -c "printf yes > '$home/.config/gnome-initial-setup-done'"
+  configure_auto_sign_in
+  set_timezone
 }
 
 write_auto_sign_in() {
@@ -377,27 +343,37 @@ set_timezone() {
   timedatectl set-timezone "$TIMEZONE" || PENDING+=("No se pudo poner la zona horaria $TIMEZONE.")
 }
 
-install_brave() {
-  command -v brave-browser >/dev/null 2>&1 && return 0
-  if [[ ! -e /etc/yum.repos.d/brave-browser.repo ]]; then
-    curl -fsSL --max-time 30 -o /etc/yum.repos.d/brave-browser.repo "$BRAVE_REPO" \
-      || fail "No se pudo descargar el repositorio de Brave."
-  fi
-  dnf install -y brave-browser || fail "No se pudo instalar Brave."
-  mark installed-brave
-}
+chrome_binary() { command -v google-chrome-stable || command -v google-chrome; }
 
-browser_entry() { # desktop entry of the Brave installed on this PC
-  local id
-  for id in brave-browser com.brave.Browser brave-browser-beta com.brave.Browser.beta brave-browser-nightly; do
-    [[ -e /usr/share/applications/$id.desktop ]] && { printf '%s.desktop' "$id"; return; }
-  done
-  printf 'brave-browser.desktop'
+install_chrome() {
+  if ! chrome_binary >/dev/null 2>&1; then
+    if [[ ! -e "$CHROME_SOURCE" ]]; then
+      cat >"$CHROME_SOURCE" <<'EOF'
+[google-chrome]
+name=google-chrome
+baseurl=https://dl.google.com/linux/chrome/rpm/stable/x86_64
+enabled=1
+gpgcheck=1
+gpgkey=https://dl.google.com/linux/linux_signing_key.pub
+EOF
+    fi
+    dnf install -y --enablerepo=google-chrome google-chrome-stable || fail "No se pudo instalar Google Chrome."
+    mark installed-chrome
+  fi
+  # Chrome has no ad blocker of its own and takes forced extensions only from
+  # a system policy, so this one reaches every account on the PC.
+  if ((WITH_AD_BLOCKER)); then
+    install -d -m 0755 "$(dirname "$CHROME_POLICY")"
+    printf '{\n  "ExtensionInstallForcelist": ["%s"]\n}\n' "$AD_BLOCKER" >"$CHROME_POLICY"
+    chmod 0644 "$CHROME_POLICY"
+    mark ad-blocker
+  fi
 }
 
 install_office() {
   flatpak info --system "$OFFICE_APP" >/dev/null 2>&1 && return 0
-  flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || fail "No se pudo agregar Flathub."
+  flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+    || fail "No se pudo agregar Flathub."
   # Fedora ships Flathub filtered and disabled until third-party sources are accepted.
   flatpak remote-modify --system --no-filter --enable flathub >/dev/null 2>&1
   flatpak install --system -y --noninteractive flathub "$OFFICE_APP" || fail "No se pudo instalar OnlyOffice."
@@ -432,6 +408,7 @@ EOF
   home=$(user_home)
   applications=$home/.local/share/applications
   as_user mkdir -p "$applications"
+  rm -f "$applications"/glamour-*.desktop
   for app in "${APPS[@]}"; do
     sed "s|@WM_CLASS@|$(window_class "$(app_url "$app")")|" "$DIR/desktop/glamour-$app.desktop" \
       >"$applications/glamour-$app.desktop"
@@ -440,20 +417,27 @@ EOF
   done
 }
 
-dock_favorites() {
-  local -a entries=(glamour-pos.desktop glamour-admin.desktop glamour-whatsapp.desktop
-                    glamour-instagram.desktop glamour-tiktok.desktop glamour-music.desktop
-                    "$(browser_entry)" "$OFFICE_APP.desktop" org.gnome.Nautilus.desktop)
-  [[ -e /usr/share/applications/glamour-print-agent.desktop ]] && entries+=(glamour-print-agent.desktop)
-  local list="" entry
-  for entry in "${entries[@]}"; do list+="${list:+, }'$entry'"; done
+quoted_list() { # quoted_list a b c → ['a', 'b', 'c']
+  local list="" item
+  for item in "$@"; do list+="${list:+, }'$item'"; done
   printf '[%s]' "$list"
 }
 
+dock_favorites() {
+  local -a entries=(org.gnome.Nautilus.desktop glamour-pos.desktop glamour-admin.desktop
+                    glamour-whatsapp.desktop glamour-instagram.desktop glamour-tiktok.desktop
+                    glamour-chatgpt.desktop glamour-youtube.desktop glamour-music.desktop
+                    google-chrome.desktop "$OFFICE_APP.desktop")
+  [[ -e /usr/share/applications/glamour-print-agent.desktop ]] && entries+=(glamour-print-agent.desktop)
+  quoted_list "${entries[@]}"
+}
+
+# The look: a blurred floating dock, a translucent top bar with the clock on
+# the right, window buttons on the left and the Inter typeface.
 configure_desktop() {
   as_user dbus-run-session -- dconf load / 2>/dev/null <<EOF || PENDING+=("No se pudo aplicar la configuración del escritorio.")
 [org/gnome/shell]
-enabled-extensions=['$DOCK_EXTENSION']
+enabled-extensions=$(quoted_list "${SHELL_EXTENSIONS[@]}")
 disable-user-extensions=false
 favorite-apps=$(dock_favorites)
 welcome-dialog-last-shown-version='999'
@@ -462,18 +446,37 @@ welcome-dialog-last-shown-version='999'
 dock-position='BOTTOM'
 extend-height=false
 dock-fixed=true
-dash-max-icon-size=56
+dash-max-icon-size=54
 transparency-mode='FIXED'
-background-opacity=0.4
-custom-theme-shrink=false
+background-opacity=0.3
+custom-theme-shrink=true
 running-indicator-style='DOTS'
 click-action='minimize-or-previews'
-show-trash=false
+scroll-action='cycle-windows'
+show-trash=true
 show-mounts=false
-show-apps-at-top=false
+show-apps-at-top=true
 disable-overview-on-startup=true
 multi-monitor=true
 hot-keys=false
+
+[org/gnome/shell/extensions/blur-my-shell/dash-to-dock]
+blur=true
+override-background=true
+style-dash-to-dock=0
+static-blur=true
+
+[org/gnome/shell/extensions/blur-my-shell/panel]
+blur=true
+override-background=true
+static-blur=true
+
+[org/gnome/shell/extensions/just-perfection]
+clock-menu-position=1
+clock-menu-position-offset=20
+activities-button=false
+startup-status=0
+support-notifier-type=0
 
 [org/gnome/desktop/background]
 picture-uri='file://$BACKGROUND'
@@ -484,12 +487,21 @@ picture-options='zoom'
 picture-uri='file://$BACKGROUND'
 
 [org/gnome/desktop/wm/preferences]
-button-layout='appmenu:minimize,maximize,close'
+button-layout='close,minimize,maximize:appmenu'
+titlebar-font='Inter Semi-Bold 11'
+
+[org/gnome/mutter]
+center-new-windows=true
+edge-tiling=true
 
 [org/gnome/desktop/interface]
 enable-hot-corners=false
-$( [[ -f "$ICON_THEME_DIR/index.theme" ]] && printf "icon-theme='%s'" "$ICON_THEME" )
 clock-format='12h'
+clock-show-weekday=true
+font-name='Inter 11'
+document-font-name='Inter 11'
+accent-color='blue'
+$( [[ -f "$ICON_THEME_DIR/index.theme" ]] && printf "icon-theme='%s'" "$ICON_THEME" )
 
 [org/gnome/system/locale]
 region='es_CO.UTF-8'
@@ -507,7 +519,7 @@ bundled_agent() { # path of the print agent installer shipped with this one
 install_agent() {
   ((WITH_AGENT)) || return 0
   if systemctl cat "$AGENT_UNIT" >/dev/null 2>&1; then
-    log "el agente de impresoras ya está instalado; no se toca"
+    echo "print agent already installed; left as it is"
     return 0
   fi
   local package
@@ -524,24 +536,26 @@ verify() {
   home=$(user_home)
   check() { # check "what" command…
     local what=$1; shift
-    if "$@" >/dev/null 2>&1; then printf '   \033[32m✓\033[0m %s\n' "$what"
-    else printf '   \033[31m✗\033[0m %s\n' "$what"; PENDING+=("Falló: $what"); failures=$((failures + 1)); fi
+    if "$@" >/dev/null 2>&1; then printf '    %s✓%s %s\n' "$GREEN" "$RESET" "$what" >&3
+    else printf '    %s✗%s %s\n' "$RED" "$RESET" "$what" >&3; PENDING+=("Falló: $what"); failures=$((failures + 1)); fi
   }
   not_admin() { ! id -nG "$LOGIN" | tr ' ' '\n' | grep -qx wheel; }
   setting_has() { as_user dbus-run-session -- dconf read "$1" 2>/dev/null | grep -q -- "$2"; }
   check "usuario $LOGIN creado" id "$LOGIN"
   check "usuario sin permisos de administrador" not_admin
   check "sesión GNOME para $LOGIN" grep -q '^Session=gnome$' "/var/lib/AccountsService/users/$LOGIN"
-  check "barra de aplicaciones activada" setting_has /org/gnome/shell/enabled-extensions "$DOCK_EXTENSION"
+  check "barra de aplicaciones activada" setting_has /org/gnome/shell/enabled-extensions "${SHELL_EXTENSIONS[0]}"
   check "accesos en la barra" setting_has /org/gnome/shell/favorite-apps glamour-pos.desktop
   check "fondo de pantalla" setting_has /org/gnome/desktop/background/picture-uri "$BACKGROUND"
   if [[ -d "$DIR/icons/$ICON_THEME" ]]; then
     check "iconos estilo macOS" setting_has /org/gnome/desktop/interface/icon-theme "$ICON_THEME"
   fi
-  check "acceso GLAMOUR POS" test -f "$home/.local/share/applications/glamour-pos.desktop"
-  check "acceso GLAMOUR Admin" test -f "$home/.local/share/applications/glamour-admin.desktop"
+  local app
+  for app in "${APPS[@]}"; do
+    check "acceso $app" test -f "$home/.local/share/applications/glamour-$app.desktop"
+  done
   check "lanzador de las apps" test -x "$LAUNCHER"
-  check "Brave" command -v brave-browser
+  check "Google Chrome" chrome_binary
   check "OnlyOffice" flatpak info --system "$OFFICE_APP"
   if ((WITH_AGENT)); then
     check "agente de impresoras en marcha" systemctl is-active --quiet "$AGENT_UNIT"
@@ -550,35 +564,36 @@ verify() {
 }
 
 finish() {
-  local text="Listo. El equipo quedó preparado para «$FULL_NAME».
-
-Ahora:
- 1. Cierra esta sesión y entra con el usuario «$LOGIN».
- 2. Abre GLAMOUR POS o GLAMOUR Admin desde la barra de abajo e inicia sesión.
- 3. Para la impresora: en el POS entra a Impresoras y sigue «Emparejar»."
+  say ""
   if ((${#PENDING[@]})); then
-    text+=$'\n\nQuedó pendiente:'
+    say "  ${YELLOW}Terminó con pendientes:${RESET}"
     local item
-    for item in "${PENDING[@]}"; do text+=$'\n • '"$item"; done
+    for item in "${PENDING[@]}"; do say "    • $item"; done
+    say "    ${DIM}Detalle en $LOG${RESET}"
+  else
+    say "  ${GREEN}${BOLD}Listo.${RESET} El equipo quedó preparado para «$FULL_NAME»."
   fi
-  printf '\n%s\n\n' "$text"
-  if gui; then
-    if ((${#PENDING[@]})); then dialog --warning --title="GLAMOUR" --width=520 --text="$text"
-    else dialog --info --title="GLAMOUR" --width=520 --text="$text"; fi
-  fi
+  say ""
+  say "  Ahora:"
+  say "    1. Cierra esta sesión y entra con el usuario «$LOGIN»."
+  say "    2. Abre GLAMOUR POS o GLAMOUR Admin desde la barra de abajo."
+  say "    3. Para la impresora: en el POS entra a Impresoras → Emparejar."
+  say ""
 }
 
 run_install() {
-  step 3 "Revisando el equipo…"; check_system
-  step 8 "Instalando lo que falta del escritorio…"; install_packages
-  step 30 "Creando el usuario…"; create_user; configure_auto_sign_in; set_timezone
-  step 38 "Instalando el navegador Brave…"; install_brave
-  step 55 "Instalando OnlyOffice…"; install_office
-  step 80 "Poniendo los accesos y el fondo de pantalla…"; install_files
-  step 88 "Instalando el agente de impresoras…"; install_agent
-  step 94 "Armando la barra de aplicaciones…"; configure_desktop
-  step 98 "Comprobando que todo quedó bien…"; verify
-  step 100 "Listo"
+  STEP_INDEX=0
+  run_step "Revisando el equipo" check_system
+  run_step "Instalando el escritorio" install_packages
+  run_step "Creando el usuario" create_user
+  run_step "Instalando Google Chrome" install_chrome
+  run_step "Instalando OnlyOffice" install_office
+  run_step "Poniendo accesos, iconos y fondo" install_files
+  run_step "Instalando el agente de impresoras" install_agent
+  run_step "Armando el escritorio" configure_desktop
+  STEP_INDEX=$((STEP_INDEX + 1))
+  say "  ${DIM}[$STEP_INDEX/$STEP_TOTAL]${RESET} Comprobando:"
+  verify
 }
 
 # ── Uninstall ───────────────────────────────────────────────────────────────
@@ -588,13 +603,13 @@ uninstall() {
     if marked "user-$LOGIN"; then
       if confirm "¿Borrar el usuario «$LOGIN» con todos sus archivos?"; then
         loginctl terminate-user "$LOGIN" >/dev/null 2>&1
-        userdel --remove "$LOGIN" && log "usuario $LOGIN borrado"
+        userdel --remove "$LOGIN" >>"$LOG" 2>&1 && log "usuario $LOGIN borrado"
         rm -f "/var/lib/AccountsService/users/$LOGIN" "$STATE_DIR/user-$LOGIN"
       fi
     else
-      local home app
+      local home
       home=$(user_home)
-      for app in "${APPS[@]}"; do rm -f "$home/.local/share/applications/glamour-$app.desktop"; done
+      rm -f "$home"/.local/share/applications/glamour-*.desktop
       as_user dbus-run-session -- dconf reset -f /org/gnome/shell/extensions/dash-to-dock/ 2>/dev/null
       log "accesos de $LOGIN quitados; el usuario no lo creó este instalador y se conserva"
     fi
@@ -604,18 +619,17 @@ uninstall() {
   local others
   others=$(find "$STATE_DIR" -maxdepth 1 -name 'user-*' 2>/dev/null | head -1)
   if [[ -z "$others" ]]; then
-    local app
-    rm -f "$LAUNCHER"
-    for app in "${APPS[@]}"; do rm -f "$ICON_DIR/glamour-$app.svg"; done
+    rm -f "$LAUNCHER" "$ICON_DIR"/glamour-*.svg
     rm -rf "$CONFIG_DIR" "$BACKGROUND_DIR"
     if marked installed-icons; then rm -rf "${ICON_THEME_DIR:?}"; rm -f "$STATE_DIR/installed-icons"; fi
+    if marked ad-blocker; then rm -f "$CHROME_POLICY" "$STATE_DIR/ad-blocker"; fi
     gtk-update-icon-cache -q -f /usr/share/icons/hicolor >/dev/null 2>&1
     if ((PURGE)); then
-      if marked installed-brave; then dnf remove -y brave-browser && rm -f /etc/yum.repos.d/brave-browser.repo; fi
-      if marked installed-office; then flatpak uninstall --system -y --noninteractive "$OFFICE_APP"; fi
+      if marked installed-chrome; then dnf remove -y google-chrome-stable >>"$LOG" 2>&1; fi
+      if marked installed-office; then flatpak uninstall --system -y --noninteractive "$OFFICE_APP" >>"$LOG" 2>&1; fi
       if marked installed-agent; then
         local package
-        package=$(bundled_agent) && bash "$package" --desinstalar --si
+        package=$(bundled_agent) && bash "$package" --desinstalar --si >>"$LOG" 2>&1
       fi
       rm -rf "$STATE_DIR"
     fi
@@ -626,9 +640,9 @@ uninstall() {
 # ── Menu ────────────────────────────────────────────────────────────────────
 MENU_KEYS=(install addresses repair printer check uninstall quit)
 MENU_LABELS=(
-  "Instalar todo en este equipo (recomendado)"
+  "Instalar todo en este equipo"
   "Cambiar las direcciones del POS y del panel"
-  "Reparar los accesos y la barra de un usuario"
+  "Reparar los accesos y el escritorio de un usuario"
   "Impresoras: instalar el agente o agregar la etiquetadora"
   "Comprobar que todo está bien"
   "Desinstalar"
@@ -650,20 +664,12 @@ load_previous() { # defaults from an earlier run of this installer
 
 choose_action() { # → one of MENU_KEYS on stdout
   local i picked
-  if gui; then
-    local -a rows=()
-    for i in "${!MENU_KEYS[@]}"; do rows+=("${MENU_KEYS[$i]}" "${MENU_LABELS[$i]}"); done
-    picked=$(dialog --list --title="GLAMOUR · Instalador del equipo" --width=560 --height=380 \
-      --text="¿Qué quieres hacer?" --column=key --column="Opción" --hide-column=1 --print-column=1 \
-      --hide-header --ok-label="Continuar" --cancel-label="Salir" "${rows[@]}") || picked=quit
-    printf '%s' "${picked:-quit}"
-    return
-  fi
   {
-    printf '\n\033[1;35m  GLAMOUR · Instalador del equipo\033[0m\n\n'
-    for i in "${!MENU_KEYS[@]}"; do printf '   %d) %s\n' "$((i + 1))" "${MENU_LABELS[$i]}"; done
+    for i in "${!MENU_KEYS[@]}"; do
+      printf '   %s%d%s  %s\n' "$PINK" "$((i + 1))" "$RESET" "${MENU_LABELS[$i]}"
+    done
     printf '\n'
-  } >&2
+  } >&3
   read -r -p "  Elige una opción [1]: " picked
   picked=${picked:-1}
   if [[ "$picked" =~ ^[0-9]+$ ]] && ((picked >= 1 && picked <= ${#MENU_KEYS[@]})); then
@@ -673,13 +679,8 @@ choose_action() { # → one of MENU_KEYS on stdout
   fi
 }
 
-notify() { # notify "text": a result the person has to read
-  printf '\n%s\n' "$1"
-  if gui; then dialog --info --title="GLAMOUR" --width=520 --text="$1"; fi
-}
-
 require_user() { # the account the other options work on
-  if ! gui && ! ((ASSUME_YES)); then LOGIN=$(ask "Usuario del equipo [$LOGIN]:" "$LOGIN"); fi
+  if ! ((ASSUME_YES)); then LOGIN=$(ask "Usuario del equipo [$LOGIN]:" "$LOGIN"); fi
   valid_login "$LOGIN" && id "$LOGIN" >/dev/null 2>&1 && return 0
   notify "El usuario «$LOGIN» no existe en este equipo. Usa primero «Instalar todo»."
   return 1
@@ -688,35 +689,21 @@ require_user() { # the account the other options work on
 install_all() {
   PENDING=()
   collect_answers || return 1
-  if gui; then
-    exec {PROGRESS_FD}> >(dialog --progress --title="GLAMOUR" --width=460 --no-cancel --auto-close \
-      --text="Empezando…" --percentage=0)
-  fi
+  say ""
   run_install
-  if [[ -n "$PROGRESS_FD" ]]; then exec {PROGRESS_FD}>&-; PROGRESS_FD=""; fi
   finish
   ((${#PENDING[@]} == 0))
 }
 
 change_addresses() {
   require_user || return 1
-  if gui; then
-    local answer typed_pos typed_admin
-    answer=$(dialog --forms --title="GLAMOUR · Direcciones" --width=520 --separator=$'\t' \
-      --text="Deja en blanco la que no cambia.\n\nPOS: $POS_URL\nPanel: $ADMIN_URL" \
-      --add-entry="POS" --add-entry="Panel admin") || return 1
-    IFS=$'\t' read -r typed_pos typed_admin <<<"$answer"
-    POS_URL=${typed_pos:-$POS_URL}
-    ADMIN_URL=${typed_admin:-$ADMIN_URL}
-  else
-    POS_URL=$(ask "Dirección del POS [$POS_URL]:" "$POS_URL")
-    ADMIN_URL=$(ask "Dirección del panel admin [$ADMIN_URL]:" "$ADMIN_URL")
-  fi
+  POS_URL=$(ask "Dirección del POS [$POS_URL]:" "$POS_URL")
+  ADMIN_URL=$(ask "Dirección del panel admin [$ADMIN_URL]:" "$ADMIN_URL")
   if ! valid_url "$POS_URL" || ! valid_url "$ADMIN_URL"; then
     notify "Las direcciones deben empezar por http:// o https://. No se cambió nada."
     return 1
   fi
-  install_files
+  install_files >>"$LOG" 2>&1
   notify "Direcciones guardadas. Cierra las ventanas del POS y del panel y vuelve a abrirlas."
 }
 
@@ -727,10 +714,14 @@ repair_desktop() {
     return 1
   fi
   PENDING=()
-  install_files
-  configure_desktop
+  {
+    install_packages
+    install_chrome
+    install_files
+    configure_desktop
+  } >>"$LOG" 2>&1
   if ((${#PENDING[@]})); then notify "No se pudo reparar: ${PENDING[*]}"; return 1; fi
-  notify "Accesos y barra de «$LOGIN» reparados. Se ven al volver a iniciar sesión."
+  notify "Accesos y escritorio de «$LOGIN» reparados. Se ven al volver a iniciar sesión."
 }
 
 printer_setup() {
@@ -742,7 +733,7 @@ printer_setup() {
     fi
     PENDING=()
     WITH_AGENT=1
-    install_agent
+    install_agent >>"$LOG" 2>&1
     if ((${#PENDING[@]})); then notify "${PENDING[*]}"; return 1; fi
     notify "Agente de impresoras instalado. Empareja la impresora desde el POS → Impresoras."
     return 0
@@ -751,21 +742,16 @@ printer_setup() {
   if [[ -t 0 ]]; then
     bash "$package" --impresora
   else
-    notify "Conecta y enciende la etiquetadora, abre una terminal y ejecuta:\n\nsudo bash $0 --printer"
+    notify "Conecta y enciende la etiquetadora y ejecuta en una terminal: sudo bash $0 --printer"
   fi
 }
 
 check_all() {
   require_user || return 1
   PENDING=()
-  local report
-  report=$(verify 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
-  if ((${#PENDING[@]} == 0)) && ! grep -q '✗' <<<"$report"; then
-    notify "Todo está bien en este equipo para «$LOGIN»."$'\n\n'"$report"
-  else
-    notify "Hay cosas por arreglar. Prueba «Reparar los accesos y la barra»."$'\n\n'"$report"
-    return 1
-  fi
+  say ""
+  if verify; then notify "Todo está bien en este equipo para «$LOGIN»."
+  else notify "Hay cosas por arreglar. Prueba «Reparar los accesos y el escritorio»."; return 1; fi
 }
 
 run_action() {
@@ -781,22 +767,25 @@ run_action() {
 }
 
 # ── Main ────────────────────────────────────────────────────────────────────
+touch "$LOG" 2>/dev/null || LOG=/dev/null
 load_previous
 
 if [[ -n "$ACTION" ]]; then
-  ((ASSUME_YES)) || start_gui
   run_action "$ACTION"
   exit $?
 fi
 
-if ((ASSUME_YES)) || [[ ! -t 0 && -z "$CALLER" ]]; then
+if ((ASSUME_YES)); then
   install_all
   exit $?
 fi
 
-start_gui
+[[ -t 0 ]] || fail "Abre una terminal y ejecuta: sudo bash $(readlink -f "$0")"
+
 while true; do
+  banner
   action=$(choose_action)
   [[ "$action" == quit ]] && break
   run_action "$action"
+  read -r -p "  Enter para volver al menú… " _
 done

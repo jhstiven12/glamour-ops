@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ChatGPT
+Comment=Asistente
+Exec=/usr/local/bin/glamour-app chatgpt
+Icon=glamour-chatgpt
+Terminal=false
+Categories=Office;
+StartupWMClass=@WM_CLASS@
+StartupNotify=true

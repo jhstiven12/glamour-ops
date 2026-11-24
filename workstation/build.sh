@@ -3,7 +3,7 @@
 #
 #   VERSION=1.0.0 workstation/build.sh
 #
-# Leaves dist/glamour-workstation-<version>.run, which carries install.sh, the
+# Leaves dist/glamour-workstation-<version>.sh, which carries install.sh, the
 # launcher, the shortcuts, the wallpaper and the print agent installer found in
 # ../print-agent/dist (override with AGENT_RUN=<file>).
 set -uo pipefail
@@ -43,21 +43,24 @@ cp "$icon_src"/{COPYING,AUTHORS} "$theme_dir"
 ln -sf whatsapp.svg "$theme_dir/apps/scalable/glamour-whatsapp.svg"
 ln -sf instagram.svg "$theme_dir/apps/scalable/glamour-instagram.svg"
 ln -sf youtube-music-desktop-app.svg "$theme_dir/apps/scalable/glamour-music.svg"
+ln -sf youtube.svg "$theme_dir/apps/scalable/glamour-youtube.svg"
+ln -sf openai.svg "$theme_dir/apps/scalable/glamour-chatgpt.svg"
 cp -r "$here/assets" "$here/desktop" "$here/launcher" "$package_dir/"
 install -m 0755 "$here/install.sh" "$package_dir/"
+printf '%s\n' "$version" >"$package_dir/VERSION"
 install -m 0644 "$agent_run" "$package_dir/"
 
 tar -C "$dist" --owner=0 --group=0 -czf "$dist/$name.tar.gz" "$name" || { echo "✗ could not package" >&2; exit 1; }
 rm -rf "$package_dir"
 
 sha=$(sha256sum "$dist/$name.tar.gz" | cut -d' ' -f1)
-run="$dist/$name.run"
+run="$dist/$name.sh"
 sed -e "s/@VERSION@/$version/g" -e "s/@NAME@/$name/g" -e "s/@SHA256@/$sha/g" \
     "$here/self-extract-header.sh" >"$run" \
   && cat "$dist/$name.tar.gz" >>"$run" && chmod 0755 "$run" \
   || { echo "✗ could not assemble the single-file installer" >&2; exit 1; }
 rm -f "$dist/$name.tar.gz"
 
-(cd "$dist" && sha256sum "$name.run" >SHA256SUMS.txt)
+(cd "$dist" && sha256sum "$name.sh" >SHA256SUMS.txt)
 ls -la "$run"
 echo "agent: $(basename "$agent_run")"

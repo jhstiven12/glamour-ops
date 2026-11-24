@@ -4,9 +4,10 @@ Prepares a Fedora Workstation PC for a branch employee who is an operator in
 the admin panel and a cashier in the POS, and who does not use Linux.
 
 It leaves a standard (non-administrator) account with a GNOME desktop, a
-floating dock at the bottom and these shortcuts: GLAMOUR POS, GLAMOUR Admin,
-WhatsApp, Instagram, TikTok,
-music (YouTube Music), Brave, OnlyOffice, files and the print agent.
+macOS-like look (blurred floating dock, translucent top bar, window buttons on
+the left, WhiteSur icons, Inter typeface) and these shortcuts: files, GLAMOUR
+POS, GLAMOUR Admin, WhatsApp, Instagram, TikTok, ChatGPT, YouTube, music
+(YouTube Music), Google Chrome, OnlyOffice and the print agent.
 
 ## Build
 
@@ -14,19 +15,19 @@ music (YouTube Music), Brave, OnlyOffice, files and the print agent.
 VERSION=1.0.0 workstation/build.sh
 ```
 
-Leaves `workstation/dist/glamour-workstation-<version>.run`, a single file that
+Leaves `workstation/dist/glamour-workstation-<version>.sh`, a single file that
 carries everything, including the print agent installer taken from
 `../print-agent/dist`.
 
 ## Install
 
-Copy the `.run` file to the PC and run it from a terminal:
+Copy the `.sh` file to the PC and run it from a terminal:
 
 ```bash
-sudo bash glamour-workstation-1.0.0.run
+sudo bash glamour-workstation-1.1.0.sh
 ```
 
-It opens a menu:
+It opens a menu in the terminal:
 
 | Option | What it does |
 |---|---|
@@ -37,8 +38,9 @@ It opens a menu:
 | Comprobar | checks every piece and lists what failed |
 | Desinstalar | removes the account (after confirming) and what was installed for it |
 
-`--text` shows the same menu in the terminal. Every option also has a flag for
-unattended use; `bash glamour-workstation-1.0.0.run --help` lists them.
+Every option also has a flag for unattended use;
+`bash glamour-workstation-1.1.0.sh --help` lists them. Step output goes to
+`/var/log/glamour-workstation.log`.
 
 ## What it does not do
 
@@ -48,13 +50,16 @@ unattended use; `bash glamour-workstation-1.0.0.run --help` lists them.
 
 ## Notes
 
-- The POS, admin, WhatsApp, Instagram, TikTok and music windows each use their own Brave profile under
+- Each app window uses its own Chrome profile under
   `~/.local/share/glamour-workstation/`. The HTTP cache goes to the session's
   memory folder (`/run/user/<uid>/glamour-workstation-cache`) and disappears on
   logout; cookies stay, so the person remains signed in.
-- Brave's own ad blocker (Shields) is left at its default, which is on.
+- Ads: Chrome only takes forced extensions from a system policy, so the
+  installer writes `/etc/opt/chrome/policies/managed/glamour-workstation.json`
+  with uBlock Origin Lite. It reaches every account on the PC; `--no-ad-blocker`
+  skips it.
 - The dock matches a running window to its shortcut through the window name
-  Brave derives from the address. Changing an address must go through the
+  Chrome derives from the address. Changing an address must go through the
   installer so the shortcut is regenerated.
 - An account that this installer did not create is never modified unless
   `--existing-user` is passed.

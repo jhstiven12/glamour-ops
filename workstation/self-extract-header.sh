@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # GLAMOUR workstation @VERSION@: single-file installer for Fedora.
 #
-#   sudo bash @NAME@.run                 # wizard: asks what it needs
-#   sudo bash @NAME@.run --uninstall --user caja
-#   bash @NAME@.run --help               # every option
+#   sudo bash @NAME@.sh                 # terminal menu
+#   sudo bash @NAME@.sh --uninstall --user caja
+#   bash @NAME@.sh --help               # every option
 #
 # It carries the package built by build.sh, checks it and hands over to
 # install.sh.

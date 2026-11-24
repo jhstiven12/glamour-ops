@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens one GLAMOUR app in its own Brave window, each with its own profile so
+# Opens one GLAMOUR app in its own Chrome window, each with its own profile so
 # one app's session and cache never mix with another's.
 set -uo pipefail
 
@@ -10,6 +10,8 @@ MUSIC_URL="https://music.youtube.com/"
 WHATSAPP_URL="https://web.whatsapp.com/"
 INSTAGRAM_URL="https://www.instagram.com/"
 TIKTOK_URL="https://www.tiktok.com/"
+ASSISTANT_URL="https://chatgpt.com/"
+VIDEO_URL="https://www.youtube.com/"
 # shellcheck source=/dev/null
 [[ -r "$CONFIG" ]] && . "$CONFIG"
 
@@ -21,31 +23,29 @@ case "$app" in
   whatsapp) url=$WHATSAPP_URL ;;
   instagram) url=$INSTAGRAM_URL ;;
   tiktok) url=$TIKTOK_URL ;;
-  *) echo "uso: glamour-app {pos|admin|music|whatsapp|instagram|tiktok}" >&2; exit 2 ;;
+  chatgpt) url=$ASSISTANT_URL ;;
+  youtube) url=$VIDEO_URL ;;
+  *) echo "uso: glamour-app {pos|admin|whatsapp|instagram|tiktok|chatgpt|youtube|music}" >&2; exit 2 ;;
 esac
 [[ -n "$url" ]] || { echo "glamour-app: falta la dirección de «$app» en $CONFIG" >&2; exit 1; }
 
-browser=$(command -v brave-browser || command -v brave-browser-stable || command -v brave) \
-  || { echo "glamour-app: Brave no está instalado" >&2; exit 1; }
+browser=$(command -v google-chrome-stable || command -v google-chrome) \
+  || { echo "glamour-app: Google Chrome no está instalado" >&2; exit 1; }
 
 profile="${XDG_DATA_HOME:-$HOME/.local/share}/glamour-workstation/$app"
 cache="${XDG_RUNTIME_DIR:-/tmp}/glamour-workstation-cache/$app"
 mkdir -p "$profile" "$cache"
 
 # The HTTP cache lives in the session's memory folder and disappears on logout.
-# These are the caches Brave keeps inside the profile regardless; they are only
+# These are the caches Chrome keeps inside the profile regardless; they are only
 # safe to drop while no window of this profile is open.
 if [[ ! -e "$profile/SingletonLock" ]]; then
   rm -rf "$profile/Default/Cache" "$profile/Default/Code Cache" "$profile/Default/GPUCache" \
          "$profile/GrShaderCache" "$profile/ShaderCache" 2>/dev/null
 fi
 
-# Without this notice acknowledged every new profile opens with a banner.
-[[ -e "$profile/Local State" ]] \
-  || printf '{"brave":{"p3a":{"enabled":false,"notice_acknowledged":true}}}' >"$profile/Local State"
-
 # --password-store=basic: with automatic sign-in the GNOME keyring stays
-# locked and Brave would ask for a keyring password on every start.
+# locked and Chrome would ask for a keyring password on every start.
 exec "$browser" --user-data-dir="$profile" --password-store=basic \
   --disk-cache-dir="$cache" --disk-cache-size=1 --media-cache-size=1 \
   --no-first-run --no-default-browser-check --app="$url"

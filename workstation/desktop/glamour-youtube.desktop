@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=YouTube
+Comment=Videos sin anuncios
+Exec=/usr/local/bin/glamour-app youtube
+Icon=glamour-youtube
+Terminal=false
+Categories=AudioVideo;
+StartupWMClass=@WM_CLASS@
+StartupNotify=true
