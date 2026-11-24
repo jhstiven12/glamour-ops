@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Impresoras
+Comment=Agente de impresoras GLAMOUR
+Exec=/usr/local/bin/glamour-app printers
+Icon=glamour-printers
+Terminal=false
+Categories=Settings;
+StartupWMClass=@WM_CLASS@
+StartupNotify=true

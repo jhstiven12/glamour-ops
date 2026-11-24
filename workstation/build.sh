@@ -42,9 +42,11 @@ cp "$icon_src"/{COPYING,AUTHORS} "$theme_dir"
 # The GLAMOUR shortcuts use the theme's drawing where it has one.
 ln -sf whatsapp.svg "$theme_dir/apps/scalable/glamour-whatsapp.svg"
 ln -sf instagram.svg "$theme_dir/apps/scalable/glamour-instagram.svg"
-ln -sf youtube-music-desktop-app.svg "$theme_dir/apps/scalable/glamour-music.svg"
+# A plain folder for the file manager instead of the theme's Finder face.
+ln -sf ../../places/scalable/folder.svg "$theme_dir/apps/scalable/org.gnome.Nautilus.svg"
 ln -sf youtube.svg "$theme_dir/apps/scalable/glamour-youtube.svg"
 ln -sf openai.svg "$theme_dir/apps/scalable/glamour-chatgpt.svg"
+ln -sf printer.svg "$theme_dir/apps/scalable/glamour-printers.svg"
 cp -r "$here/assets" "$here/desktop" "$here/launcher" "$package_dir/"
 install -m 0755 "$here/install.sh" "$package_dir/"
 printf '%s\n' "$version" >"$package_dir/VERSION"

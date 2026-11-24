@@ -47,13 +47,13 @@ CHROME_SOURCE=/etc/yum.repos.d/google-chrome.repo
 CHROME_POLICY=/etc/opt/chrome/policies/managed/glamour-workstation.json
 AD_BLOCKER="ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx"
 AGENT_UNIT=glamour-print-agent.service
-APPS=(pos admin whatsapp instagram tiktok chatgpt youtube music)
-MUSIC_URL="https://music.youtube.com/"
+APPS=(pos admin whatsapp instagram tiktok chatgpt youtube printers)
 WHATSAPP_URL="https://web.whatsapp.com/"
 INSTAGRAM_URL="https://www.instagram.com/"
 TIKTOK_URL="https://www.tiktok.com/"
 ASSISTANT_URL="https://chatgpt.com/"
 VIDEO_URL="https://www.youtube.com/"
+PRINTERS_URL="http://127.0.0.1:9123/"
 
 LOGIN="caja"
 FULL_NAME=""
@@ -169,12 +169,12 @@ app_url() {
   case "$1" in
     pos) printf '%s' "$POS_URL" ;;
     admin) printf '%s' "$ADMIN_URL" ;;
-    music) printf '%s' "$MUSIC_URL" ;;
     whatsapp) printf '%s' "$WHATSAPP_URL" ;;
     instagram) printf '%s' "$INSTAGRAM_URL" ;;
     tiktok) printf '%s' "$TIKTOK_URL" ;;
     chatgpt) printf '%s' "$ASSISTANT_URL" ;;
     youtube) printf '%s' "$VIDEO_URL" ;;
+    printers) printf '%s' "$PRINTERS_URL" ;;
   esac
 }
 
@@ -253,7 +253,7 @@ collect_answers() {
   say "    Persona      $FULL_NAME (usuario $LOGIN)"
   say "    POS          $POS_URL"
   say "    Panel        $ADMIN_URL"
-  say "    Apps         WhatsApp, Instagram, TikTok, ChatGPT, YouTube, música"
+  say "    Apps         WhatsApp, Instagram, TikTok, ChatGPT, YouTube"
   say "    Programas    Google Chrome, OnlyOffice, agente de impresoras"
   say "    Al encender  $( ((AUTO_SIGN_IN)) && echo 'entra directo' || echo 'pide contraseña')"
   say ""
@@ -399,7 +399,6 @@ install_files() {
   cat >"$CONFIG_FILE" <<EOF
 POS_URL='$POS_URL'
 ADMIN_URL='$ADMIN_URL'
-MUSIC_URL='$MUSIC_URL'
 EOF
   chmod 0644 "$CONFIG_FILE"
   command -v restorecon >/dev/null 2>&1 && restorecon -R "$LAUNCHER" "$CONFIG_DIR" "$BACKGROUND_DIR" >/dev/null 2>&1
@@ -426,14 +425,13 @@ quoted_list() { # quoted_list a b c → ['a', 'b', 'c']
 dock_favorites() {
   local -a entries=(org.gnome.Nautilus.desktop glamour-pos.desktop glamour-admin.desktop
                     glamour-whatsapp.desktop glamour-instagram.desktop glamour-tiktok.desktop
-                    glamour-chatgpt.desktop glamour-youtube.desktop glamour-music.desktop
-                    google-chrome.desktop "$OFFICE_APP.desktop")
-  [[ -e /usr/share/applications/glamour-print-agent.desktop ]] && entries+=(glamour-print-agent.desktop)
+                    glamour-chatgpt.desktop glamour-youtube.desktop
+                    google-chrome.desktop "$OFFICE_APP.desktop" glamour-printers.desktop)
   quoted_list "${entries[@]}"
 }
 
-# The look: a blurred floating dock, a translucent top bar with the clock on
-# the right, window buttons on the left and the Inter typeface.
+# The look: always dark and spare. A small blurred dock, a translucent top bar
+# with only the clock and the status menu, window buttons on the left, Inter.
 configure_desktop() {
   as_user dbus-run-session -- dconf load / 2>/dev/null <<EOF || PENDING+=("No se pudo aplicar la configuración del escritorio.")
 [org/gnome/shell]
@@ -446,16 +444,25 @@ welcome-dialog-last-shown-version='999'
 dock-position='BOTTOM'
 extend-height=false
 dock-fixed=true
-dash-max-icon-size=54
+dash-max-icon-size=46
+icon-size-fixed=true
+always-center-icons=true
 transparency-mode='FIXED'
-background-opacity=0.3
+custom-background-color=true
+background-color='rgb(14,14,18)'
+background-opacity=0.45
 custom-theme-shrink=true
 running-indicator-style='DOTS'
+custom-theme-customize-running-dots=true
+custom-theme-running-dots-color='#ffffff'
+custom-theme-running-dots-border-width=0
 click-action='minimize-or-previews'
 scroll-action='cycle-windows'
-show-trash=true
+show-trash=false
 show-mounts=false
-show-apps-at-top=true
+show-show-apps-button=true
+show-apps-at-top=false
+show-icons-emblems=false
 disable-overview-on-startup=true
 multi-monitor=true
 hot-keys=false
@@ -475,6 +482,12 @@ static-blur=true
 clock-menu-position=1
 clock-menu-position-offset=20
 activities-button=false
+keyboard-layout=false
+accessibility-menu=false
+quick-settings-dark-mode=false
+world-clock=false
+weather=false
+window-demands-attention-focus=true
 startup-status=0
 support-notifier-type=0
 
@@ -500,7 +513,9 @@ clock-format='12h'
 clock-show-weekday=true
 font-name='Inter 11'
 document-font-name='Inter 11'
-accent-color='blue'
+accent-color='slate'
+color-scheme='prefer-dark'
+gtk-theme='Adwaita-dark'
 $( [[ -f "$ICON_THEME_DIR/index.theme" ]] && printf "icon-theme='%s'" "$ICON_THEME" )
 
 [org/gnome/system/locale]
