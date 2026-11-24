@@ -24,7 +24,7 @@ carries everything, including the print agent installer taken from
 Copy the `.sh` file to the PC and run it from a terminal:
 
 ```bash
-sudo bash glamour-workstation-1.2.1.sh
+sudo bash glamour-workstation-1.3.0.sh
 ```
 
 It opens a menu in the terminal:
@@ -39,7 +39,7 @@ It opens a menu in the terminal:
 | Desinstalar | removes the account (after confirming) and what was installed for it |
 
 Every option also has a flag for unattended use;
-`bash glamour-workstation-1.2.1.sh --help` lists them. Step output goes to
+`bash glamour-workstation-1.3.0.sh --help` lists them. Step output goes to
 `/var/log/glamour-workstation.log`.
 
 ## What it does not do
@@ -50,10 +50,11 @@ Every option also has a flag for unattended use;
 
 ## Notes
 
-- Each app window uses its own Chrome profile under
-  `~/.local/share/glamour-workstation/`. The HTTP cache goes to the session's
-  memory folder (`/run/user/<uid>/glamour-workstation-cache`) and disappears on
-  logout; cookies stay, so the person remains signed in.
+- Storage: every app window and Chrome itself share Chrome's normal profile
+  and start through `glamour-app`, which sends the HTTP cache to the session's
+  memory folder (gone on logout), drops Chrome's other caches whenever Chrome
+  starts cold, and clears what sites keep for offline use once it passes
+  64 MB. `~/.cache` is swept weekly. Cookies stay, so sign-ins survive.
 - Ads: Chrome only takes forced extensions from a system policy, so the
   installer writes `/etc/opt/chrome/policies/managed/glamour-workstation.json`
   with uBlock Origin Lite. It reaches every account on the PC; `--no-ad-blocker`

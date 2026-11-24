@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Opens one GLAMOUR app in its own Chrome window, each with its own profile so
-# one app's session and cache never mix with another's.
+# Opens Chrome, or one GLAMOUR app in its own Chrome window, always with the
+# flags that keep what Chrome stores on disk small. Everything shares Chrome's
+# normal profile: one sign-in, one copy of the ad blocker.
 set -uo pipefail
 
 CONFIG=/etc/glamour-workstation/config
+OFFLINE_STORE_LIMIT_MB=64
 POS_URL=""
 ADMIN_URL=""
 WHATSAPP_URL="https://web.whatsapp.com/"
@@ -17,6 +19,7 @@ PRINTERS_URL="http://127.0.0.1:9123/"
 
 app=${1:-}
 case "$app" in
+  browser) url="" ;;
   pos) url=$POS_URL ;;
   admin) url=$ADMIN_URL ;;
   whatsapp) url=$WHATSAPP_URL ;;
@@ -25,27 +28,42 @@ case "$app" in
   chatgpt) url=$ASSISTANT_URL ;;
   youtube) url=$VIDEO_URL ;;
   printers) url=$PRINTERS_URL ;;
-  *) echo "uso: glamour-app {pos|admin|whatsapp|instagram|tiktok|chatgpt|youtube|printers}" >&2; exit 2 ;;
+  *) echo "uso: glamour-app {browser|pos|admin|whatsapp|instagram|tiktok|chatgpt|youtube|printers}" >&2; exit 2 ;;
 esac
-[[ -n "$url" ]] || { echo "glamour-app: falta la dirección de «$app» en $CONFIG" >&2; exit 1; }
+shift
+[[ "$app" == browser || -n "$url" ]] || { echo "glamour-app: falta la dirección de «$app» en $CONFIG" >&2; exit 1; }
 
 browser=$(command -v google-chrome-stable || command -v google-chrome) \
   || { echo "glamour-app: Google Chrome no está instalado" >&2; exit 1; }
 
-profile="${XDG_DATA_HOME:-$HOME/.local/share}/glamour-workstation/$app"
-cache="${XDG_RUNTIME_DIR:-/tmp}/glamour-workstation-cache/$app"
-mkdir -p "$profile" "$cache"
+profile="${XDG_CONFIG_HOME:-$HOME/.config}/google-chrome"
+cache="${XDG_RUNTIME_DIR:-/tmp}/glamour-workstation-cache"
+mkdir -p "$cache"
 
 # The HTTP cache lives in the session's memory folder and disappears on logout.
-# These are the caches Chrome keeps inside the profile regardless; they are only
-# safe to drop while no window of this profile is open.
-if [[ ! -e "$profile/SingletonLock" ]]; then
+# Chrome keeps these other caches inside the profile regardless; they are only
+# safe to drop while Chrome is closed.
+if [[ -d "$profile" && ! -e "$profile/SingletonLock" ]]; then
   rm -rf "$profile/Default/Cache" "$profile/Default/Code Cache" "$profile/Default/GPUCache" \
-         "$profile/GrShaderCache" "$profile/ShaderCache" 2>/dev/null
+         "$profile/Default/DawnWebGPUCache" "$profile/Default/DawnGraphiteCache" \
+         "$profile/GrShaderCache" "$profile/ShaderCache" "$profile/GraphiteDawnCache" \
+         "$profile/GPUPersistentCache" "$profile/component_crx_cache" \
+         "$profile/optimization_guide_model_store" 2>/dev/null
+  # What sites keep to work offline. The POS needs its share, so it is only
+  # cleared once it grows past the limit.
+  offline_store="$profile/Default/Service Worker/CacheStorage"
+  if [[ -d "$offline_store" ]] && (($(du -sm "$offline_store" | cut -f1) > OFFLINE_STORE_LIMIT_MB)); then
+    rm -rf "$offline_store"
+  fi
 fi
 
-# --password-store=basic: with automatic sign-in the GNOME keyring stays
-# locked and Chrome would ask for a keyring password on every start.
-exec "$browser" --user-data-dir="$profile" --password-store=basic --force-dark-mode \
-  --disk-cache-dir="$cache" --disk-cache-size=1 --media-cache-size=1 \
-  --no-first-run --no-default-browser-check --app="$url"
+flags=(--password-store=basic --force-dark-mode
+  --disk-cache-dir="$cache" --disk-cache-size=1 --media-cache-size=1
+  --disable-gpu-shader-disk-cache
+  --disable-features=OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction
+  --no-first-run --no-default-browser-check)
+
+if [[ "$app" == browser ]]; then
+  exec "$browser" "${flags[@]}" "$@"
+fi
+exec "$browser" "${flags[@]}" --app="$url"

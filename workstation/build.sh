@@ -45,7 +45,9 @@ ln -sf instagram.svg "$theme_dir/apps/scalable/glamour-instagram.svg"
 # A plain folder for the file manager instead of the theme's Finder face.
 ln -sf ../../places/scalable/folder.svg "$theme_dir/apps/scalable/org.gnome.Nautilus.svg"
 ln -sf youtube.svg "$theme_dir/apps/scalable/glamour-youtube.svg"
-ln -sf openai.svg "$theme_dir/apps/scalable/glamour-chatgpt.svg"
+# ChatGPT in black and white instead of the theme's green.
+sed -e 's/#1fe0aa/#2c2c2e/' -e 's/#b2ff85/#000000/' "$icon_src/src/apps/scalable/openai.svg" \
+  >"$theme_dir/apps/scalable/glamour-chatgpt.svg"
 ln -sf printer.svg "$theme_dir/apps/scalable/glamour-printers.svg"
 cp -r "$here/assets" "$here/desktop" "$here/launcher" "$package_dir/"
 install -m 0755 "$here/install.sh" "$package_dir/"

@@ -414,6 +414,28 @@ EOF
     chown "$LOGIN:$(id -gn "$LOGIN")" "$applications/glamour-$app.desktop"
     chmod 0644 "$applications/glamour-$app.desktop"
   done
+  # Same id as Chrome's own launcher, so this one replaces it for the account
+  # and plain Chrome also starts with the flags that keep its storage small.
+  sed -e 's|^Exec=/usr/bin/google-chrome-stable|Exec=/usr/local/bin/glamour-app browser|' \
+    /usr/share/applications/google-chrome.desktop >"$applications/google-chrome.desktop" 2>/dev/null
+  chown "$LOGIN:$(id -gn "$LOGIN")" "$applications/google-chrome.desktop"
+  limit_storage
+}
+
+# Keeps what the account stores small: one Chrome profile for every app (earlier
+# versions kept one per app) and a weekly sweep of ~/.cache.
+limit_storage() {
+  local home
+  home=$(user_home)
+  if ! pgrep -u "$LOGIN" -f 'glamour-workstation/' >/dev/null 2>&1; then
+    rm -rf "$home/.local/share/glamour-workstation"
+  fi
+  as_user mkdir -p "$home/.config/user-tmpfiles.d" "$home/.config/systemd/user/timers.target.wants"
+  as_user sh -c "printf 'e %%h/.cache - - - 7d\n' > '$home/.config/user-tmpfiles.d/glamour-workstation.conf'"
+  as_user ln -sf /usr/lib/systemd/user/systemd-tmpfiles-clean.timer \
+    "$home/.config/systemd/user/timers.target.wants/systemd-tmpfiles-clean.timer"
+  dnf clean packages >/dev/null 2>&1
+  return 0
 }
 
 quoted_list() { # quoted_list a b c → ['a', 'b', 'c']
@@ -624,7 +646,8 @@ uninstall() {
     else
       local home
       home=$(user_home)
-      rm -f "$home"/.local/share/applications/glamour-*.desktop
+      rm -f "$home"/.local/share/applications/glamour-*.desktop "$home/.local/share/applications/google-chrome.desktop" \
+            "$home/.config/user-tmpfiles.d/glamour-workstation.conf"
       as_user dbus-run-session -- dconf reset -f /org/gnome/shell/extensions/dash-to-dock/ 2>/dev/null
       log "accesos de $LOGIN quitados; el usuario no lo creó este instalador y se conserva"
     fi
