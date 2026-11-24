@@ -16,8 +16,26 @@ stop() { printf '\033[1;31m[glamour][error]\033[0m %s\n' "$*" >&2; exit 1; }
 [[ "$(uname -s)" == Linux ]] || stop "este instalador es para Linux"
 [[ "$(uname -m)" == x86_64 ]] || stop "este instalador es para equipos x86_64 y este PC es $(uname -m)"
 
+# An account without administrator rights cannot use sudo; polkit can still ask
+# for the password of someone who is an administrator on this PC.
+become_root() {
+  local self
+  self=$(readlink -f "$0")
+  if id -nG | tr ' ' '\n' | grep -qx wheel; then
+    exec sudo -- bash "$self" "$@"
+  fi
+  if command -v pkexec >/dev/null 2>&1; then
+    printf '\033[1;35m[glamour]\033[0m %s\n' "Esta cuenta no es administradora: escribe la contraseña de quien administra el equipo."
+    pkexec bash "$self" "$@"
+    local status=$?
+    ((status == 126 || status == 127)) || exit "$status"
+  fi
+  printf '\033[1;31m[glamour][error]\033[0m %s\n' "Hace falta una cuenta administradora. Entra con ella y ejecuta: sudo bash $self" >&2
+  exit 1
+}
+
 if [[ "${EUID:-$(id -u)}" -ne 0 && "${1:-}" != "--help" && "${1:-}" != "-h" ]]; then
-  exec sudo -- bash "$0" "$@"
+  become_root "$@"
 fi
 
 start_line=$(awk '/^__PAYLOAD__$/ { print NR + 1; exit }' "$0")

@@ -58,3 +58,8 @@ unattended use; `bash glamour-workstation-1.0.0.run --help` lists them.
   installer so the shortcut is regenerated.
 - An account that this installer did not create is never modified unless
   `--existing-user` is passed.
+- Icons are the WhiteSur theme (macOS style, GPL-3.0), pinned to one commit in
+  `build.sh` and installed in `/usr/share/icons/WhiteSur`; only the account
+  set up by the installer uses it.
+- Run from an account without administrator rights, the installer asks through
+  polkit for the password of someone who is an administrator.

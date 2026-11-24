@@ -35,6 +35,8 @@ CONFIG_FILE=$CONFIG_DIR/config
 LAUNCHER=/usr/local/bin/glamour-app
 ICON_DIR=/usr/share/icons/hicolor/scalable/apps
 BACKGROUND_DIR=/usr/share/backgrounds/glamour
+ICON_THEME=WhiteSur
+ICON_THEME_DIR=/usr/share/icons/$ICON_THEME
 BACKGROUND=$BACKGROUND_DIR/wallpaper.jpg
 GDM_CONF=/etc/gdm/custom.conf
 DOCK_EXTENSION=dash-to-dock@micxgx.gmail.com
@@ -103,14 +105,33 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# An account without administrator rights cannot use sudo; polkit can still ask
+# for the password of someone who is an administrator on this PC.
+become_root() {
+  local self
+  self=$(readlink -f "$0")
+  if id -nG | tr ' ' '\n' | grep -qx wheel; then
+    exec sudo -- bash "$self" "$@"
+  fi
+  if command -v pkexec >/dev/null 2>&1; then
+    printf '\033[1;35m[glamour]\033[0m %s\n' "Esta cuenta no es administradora: escribe la contraseña de quien administra el equipo."
+    pkexec bash "$self" "$@"
+    local status=$?
+    ((status == 126 || status == 127)) || exit "$status"
+  fi
+  printf '\033[1;31m[glamour][error]\033[0m %s\n' "Hace falta una cuenta administradora. Entra con ella y ejecuta: sudo bash $self" >&2
+  exit 1
+}
+
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
-  exec sudo -- bash "$0" "${ARGS[@]}"
+  become_root "${ARGS[@]}"
 fi
 
 # ── Graphical dialogs ───────────────────────────────────────────────────────
 # The installer runs as root, but the dialogs belong to the desktop of whoever
 # called it, so zenity is started as that person inside their session.
 CALLER=${SUDO_USER:-}
+[[ -z "$CALLER" && -n "${PKEXEC_UID:-}" ]] && CALLER=$(id -un "$PKEXEC_UID" 2>/dev/null)
 CALLER_UID=""
 CALLER_DISPLAY=()
 GUI=0
@@ -390,6 +411,13 @@ install_files() {
     install -D -m 0644 "$DIR/assets/glamour-$app.svg" "$ICON_DIR/glamour-$app.svg"
   done
   gtk-update-icon-cache -q -f /usr/share/icons/hicolor >/dev/null 2>&1
+  if [[ -d "$DIR/icons/$ICON_THEME" ]]; then
+    rm -rf "${ICON_THEME_DIR:?}"
+    cp -r "$DIR/icons/$ICON_THEME" "$ICON_THEME_DIR" && chmod -R a+rX "$ICON_THEME_DIR"
+    gtk-update-icon-cache -q -f "$ICON_THEME_DIR" >/dev/null 2>&1
+    command -v restorecon >/dev/null 2>&1 && restorecon -R "$ICON_THEME_DIR" >/dev/null 2>&1
+    mark installed-icons
+  fi
   install -D -m 0644 "${WALLPAPER:-$DIR/assets/wallpaper.jpg}" "$BACKGROUND" || fail "No se pudo copiar el fondo de pantalla."
   install -d -m 0755 "$CONFIG_DIR"
   cat >"$CONFIG_FILE" <<EOF
@@ -460,6 +488,7 @@ button-layout='appmenu:minimize,maximize,close'
 
 [org/gnome/desktop/interface]
 enable-hot-corners=false
+$( [[ -f "$ICON_THEME_DIR/index.theme" ]] && printf "icon-theme='%s'" "$ICON_THEME" )
 clock-format='12h'
 
 [org/gnome/system/locale]
@@ -506,6 +535,9 @@ verify() {
   check "barra de aplicaciones activada" setting_has /org/gnome/shell/enabled-extensions "$DOCK_EXTENSION"
   check "accesos en la barra" setting_has /org/gnome/shell/favorite-apps glamour-pos.desktop
   check "fondo de pantalla" setting_has /org/gnome/desktop/background/picture-uri "$BACKGROUND"
+  if [[ -d "$DIR/icons/$ICON_THEME" ]]; then
+    check "iconos estilo macOS" setting_has /org/gnome/desktop/interface/icon-theme "$ICON_THEME"
+  fi
   check "acceso GLAMOUR POS" test -f "$home/.local/share/applications/glamour-pos.desktop"
   check "acceso GLAMOUR Admin" test -f "$home/.local/share/applications/glamour-admin.desktop"
   check "lanzador de las apps" test -x "$LAUNCHER"
@@ -576,6 +608,7 @@ uninstall() {
     rm -f "$LAUNCHER"
     for app in "${APPS[@]}"; do rm -f "$ICON_DIR/glamour-$app.svg"; done
     rm -rf "$CONFIG_DIR" "$BACKGROUND_DIR"
+    if marked installed-icons; then rm -rf "${ICON_THEME_DIR:?}"; rm -f "$STATE_DIR/installed-icons"; fi
     gtk-update-icon-cache -q -f /usr/share/icons/hicolor >/dev/null 2>&1
     if ((PURGE)); then
       if marked installed-brave; then dnf remove -y brave-browser && rm -f /etc/yum.repos.d/brave-browser.repo; fi
@@ -756,7 +789,7 @@ if [[ -n "$ACTION" ]]; then
   exit $?
 fi
 
-if ((ASSUME_YES)) || [[ ! -t 0 && -z "${SUDO_USER:-}" ]]; then
+if ((ASSUME_YES)) || [[ ! -t 0 && -z "$CALLER" ]]; then
   install_all
   exit $?
 fi
