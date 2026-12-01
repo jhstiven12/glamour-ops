@@ -62,7 +62,7 @@ Total of the limits: ~4.2 GB, with 3 GB of swap as a cushion (`swappiness=10`). 
 
 ### Version to install
 
-The server installs **what is on GitHub**, not what is on the development computer. The API uses **`v1.18.4-stable`**; the admin, **`v1.18.0-stable`**; the POS, **`v1.9.0-stable`**; the store, **`v1.7.1-stable`**. `.env.prod.example` pins these references.
+The server installs **what is on GitHub**, not what is on the development computer. The API uses **`v1.18.4-stable`**; the admin, **`v1.19.0-stable`**; the POS, **`v1.9.0-stable`**; the store, **`v1.7.1-stable`**. `.env.prod.example` pins these references.
 
 - `glamour-ops`, where this installer lives, is at **`v1.21.2-stable`**. It is used with `git -C ops checkout v1.21.2-stable` after cloning it (§3).
 - If another version is to be deployed later, changing the `REF_*` in `datos.env` is enough.
