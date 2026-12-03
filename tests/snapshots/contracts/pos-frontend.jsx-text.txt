@@ -213,6 +213,7 @@
 1	'Operativo.'
 1	'PDF listo para enviar · toca para cambiarlo'
 1	'Pago en efectivo'
+1	'Para instalarlo en otro computador o volver a instalarlo en este. No pide direcciones ni códigos.'
 1	'Para seguir vendiendo tienes que cerrarlo contando el efectivo de la caja, y abrir un turno nuevo.'
 1	'Para una térmica con puerto Ethernet (como la Digital POS DIG-K200L): imprime su autoprueba para ver la IP y déjala fija (o con reserva DHCP). El puerto casi siempre es 9100.'
 1	'Participación'
