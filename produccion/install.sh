@@ -407,6 +407,7 @@ build_print_agent() {
   version="${ref#v}"; version="${version%-stable}"
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || version="0.0.0"
   docker run --rm -v "$ROOT/print-agent:/src:z" -w /src -e VERSION="$version" -e GOFLAGS=-buildvcs=false \
+    -e ALLOWED_ORIGINS="$URL_POS,$URL_ADMIN" \
     "${PRINT_AGENT_GO_IMAGE:-golang:1.26}" bash scripts/build-linux.sh >>"$LOG" 2>&1 \
     || fail "could not build the print agent installer ($ref)"
   install -m 0644 "$ROOT/print-agent/dist/glamour-print-agent-$version-linux-amd64.run" \
