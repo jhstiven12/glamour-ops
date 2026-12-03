@@ -138,7 +138,7 @@ They all end up in **`/root/glamour-credenciales.txt`** (`600`). The agent does 
 2. Create the **branch** or branches (without a branch no register can be opened).
 3. In **Cajeros** (cashiers), create the admin's own register access (the same username, admin role and a PIN) and the real cashiers, each one with their PIN.
 4. Go to `https://pos.<dominio>` with username and PIN, and open the register.
-5. **Print agent** on every register PC (Windows): when installing it, in "Dirección del POS" (POS address) enter `https://pos.<dominio>` (or `glamour-print-agent allow-origin https://pos.<dominio>` and restart the service). Then in the POS: Impresoras → Emparejar (Printers → Pair).
+5. **Print agent** on every register or label PC (Fedora or Windows): open the POS → Impresoras (or the admin → Imprimir etiquetas) on that PC and download the installer it offers; it is served from `/descargas/` by this same server, built from `REF_PRINT_AGENT` in step 5. On Fedora: `sudo bash ~/Descargas/glamour-print-agent-linux-amd64.run`. Back in the POS, click **Autorizar esta caja** once (it also covers the admin of the same domain); pairing is automatic and no code or address is typed.
 6. Load the catalog from the panel. If a bulk import is done by script, reindex afterwards: `docker exec glamour-api /app/reindex`.
 
 ## 7. Daily operation
@@ -216,7 +216,7 @@ The secrets in `secretos.tar.gz` are only used on a **new** server: they go in b
 1. Create **A** records for `tienda`, `admin`, `pos`, `auth` and `api` (and the domain itself) pointing to the IP.
 2. In `datos.env`: `DOMINIO_BASE=midominio.com`.
 3. `sudo -E ./install.sh --desde 7`. It regenerates the URLs, reconfigures Authentik, Kong and Caddy and **rebuilds** the frontends, because the public URLs are fixed at build time.
-4. On every register PC: `glamour-print-agent allow-origin https://pos.midominio.com` and pair again.
+4. On every register PC: open the POS → Impresoras and click **Autorizar esta caja** again (the domain changed); it pairs by itself.
 
 To enable payments or e-mail when they are ready, add the real Wompi or SMTP keys to `glamour-go/.env`, remove `PAGOS_ONLINE: "false"` or `CORREO: "false"` and the empty `WOMPI_*`/`SMTP_HOST` from `x-backend-env` in `docker-compose.prod.yml`, and restart the APIs. The production validation requires everything to be complete again.
 

@@ -388,6 +388,7 @@ services:
     volumes:
       # Mismo nginx del repo, pero reenviando el https que ve Caddy.
       - ./generado/admin-nginx.conf:/etc/nginx/conf.d/default.conf:ro,Z
+      - ./generado/descargas:/usr/share/nginx/html/descargas:ro,Z
     depends_on:
       kong:
         condition: service_healthy
@@ -402,6 +403,7 @@ services:
     mem_limit: 64m
     volumes:
       - ./generado/pos-nginx.conf:/etc/nginx/conf.d/default.conf:ro,Z
+      - ./generado/descargas:/usr/share/nginx/html/descargas:ro,Z
     depends_on:
       kong:
         condition: service_healthy

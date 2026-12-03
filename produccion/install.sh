@@ -392,12 +392,35 @@ clone_repo() {
   ok "$repo → $folder @ $ref ($(git -C "$target" rev-parse --short HEAD))"
 }
 
+# The print agent installer is served by the admin and the POS at /descargas/,
+# so a new till or label PC only needs the site's address to get it. Fedora is
+# built here from the tag; a Windows setup dropped in the same folder as
+# glamour-print-agent-setup.exe is served too.
+build_print_agent() {
+  local ref="${REF_PRINT_AGENT:-}" downloads="$GENERATED/descargas" version
+  mkdir -p "$downloads"
+  if [[ -z "$ref" ]]; then
+    warn "REF_PRINT_AGENT is not set: /descargas/ will not offer the print agent"
+    return 0
+  fi
+  clone_repo glamour-print-agent print-agent "$ref"
+  version="${ref#v}"; version="${version%-stable}"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || version="0.0.0"
+  docker run --rm -v "$ROOT/print-agent:/src:z" -w /src -e VERSION="$version" -e GOFLAGS=-buildvcs=false \
+    "${PRINT_AGENT_GO_IMAGE:-golang:1.26}" bash scripts/build-linux.sh >>"$LOG" 2>&1 \
+    || fail "could not build the print agent installer ($ref)"
+  install -m 0644 "$ROOT/print-agent/dist/glamour-print-agent-$version-linux-amd64.run" \
+    "$downloads/glamour-print-agent-linux-amd64.run" || fail "print agent installer not found after the build"
+  ok "print agent $version → /descargas/glamour-print-agent-linux-amd64.run"
+}
+
 step_5() {
   load_data
   clone_repo glamour-api        glamour-go       "${REF_GLAMOUR_API:-main}"
   clone_repo glamour-storefront storefront-next  "${REF_STOREFRONT:-main}"
   clone_repo glamour-admin      admin-panel      "${REF_ADMIN:-main}"
   clone_repo glamour-pos        pos-frontend     "${REF_POS:-main}"
+  build_print_agent
   info "ops (this repo) is used as it is in $OPS ($(git -C "$OPS" rev-parse --short HEAD 2>/dev/null || echo 'no git'))"
   mkdir -p "$ROOT/uploads"
   chmod 755 "$ROOT/uploads"
@@ -763,6 +786,7 @@ step_11() {
   sed 's/X-Forwarded-Proto \$scheme/X-Forwarded-Proto $http_x_forwarded_proto/' "$ROOT/admin-panel/nginx.conf" > "$GENERATED/admin-nginx.conf"
   sed 's/X-Forwarded-Proto \$scheme/X-Forwarded-Proto $http_x_forwarded_proto/' "$ROOT/pos-frontend/nginx.conf" > "$GENERATED/pos-nginx.conf"
 
+  mkdir -p "$GENERATED/descargas"
   write_go_env
   info "building images one by one (20 to 30 min with 1 CPU; progress in $LOG)…"
   local service

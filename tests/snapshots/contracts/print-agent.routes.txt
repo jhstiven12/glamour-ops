@@ -1,5 +1,7 @@
 1	'GET Access-Control-Request-Private-Network'
 2	'GET Authorization'
-2	'GET Origin'
+5	'GET Origin'
+1	'GET Sec-Fetch-Site'
 1	'GET limit'
+1	'GET origen'
 1	'GET token'
