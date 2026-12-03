@@ -138,7 +138,7 @@ They all end up in **`/root/glamour-credenciales.txt`** (`600`). The agent does 
 2. Create the **branch** or branches (without a branch no register can be opened).
 3. In **Cajeros** (cashiers), create the admin's own register access (the same username, admin role and a PIN) and the real cashiers, each one with their PIN.
 4. Go to `https://pos.<dominio>` with username and PIN, and open the register.
-5. **Print agent** on every register or label PC (Fedora or Windows): open the POS → Impresoras (or the admin → Imprimir etiquetas) on that PC and download the installer it offers; it is served from `/descargas/` by this same server, built from `REF_PRINT_AGENT` in step 5. On Fedora: `sudo bash ~/Descargas/glamour-print-agent-linux-amd64.run`. Back in the POS, click **Autorizar esta caja** once (it also covers the admin of the same domain); pairing is automatic and no code or address is typed.
+5. **Print agent** on every register or label PC (Fedora or Windows): open the POS → Impresoras (or the admin → Imprimir etiquetas) on that PC and download the installer it offers; it is served from `/descargas/` by this same server, built from `REF_PRINT_AGENT` in step 5. The short link `https://pos.<dominio>/agente` downloads it too. On Fedora no administrator is needed: in the file manager, mark the file as executable and choose "Run as a program" (or `bash ~/Descargas/glamour-print-agent-linux-amd64.run`). Back in the POS, click **Autorizar esta caja** once (it also covers the admin of the same domain); pairing is automatic and no code or address is typed.
 6. Load the catalog from the panel. If a bulk import is done by script, reindex afterwards: `docker exec glamour-api /app/reindex`.
 
 ## 7. Daily operation
