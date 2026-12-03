@@ -2129,7 +2129,7 @@
 6	'text-base text-subtle leading-relaxed'
 3	'text-brand'
 1	'text-brand font-semibold inline-flex items-center gap-1'
-2	'text-brand underline'
+1	'text-brand underline'
 8	'text-caution'
 1	'text-caution shrink-0'
 1	'text-center'
