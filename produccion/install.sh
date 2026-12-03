@@ -412,6 +412,16 @@ build_print_agent() {
   install -m 0644 "$ROOT/print-agent/dist/glamour-print-agent-$version-linux-amd64.run" \
     "$downloads/glamour-print-agent-linux-amd64.run" || fail "print agent installer not found after the build"
   ok "print agent $version → /descargas/glamour-print-agent-linux-amd64.run"
+  # The Fedora package (double-click install) is extra: without it the POS
+  # falls back to the pasted command.
+  rm -f "$downloads/glamour-print-agent-linux-x86_64.rpm"
+  if docker run --rm -v "$ROOT/print-agent:/src:z" -w /src -e VERSION="$version" \
+      "${PRINT_AGENT_RPM_IMAGE:-fedora:43}" bash -c 'dnf install -y -q rpm-build && bash scripts/build-rpm.sh' >>"$LOG" 2>&1 \
+    && install -m 0644 "$ROOT/print-agent/dist/glamour-print-agent-$version-linux-x86_64.rpm" "$downloads/glamour-print-agent-linux-x86_64.rpm"; then
+    ok "print agent $version → /descargas/glamour-print-agent-linux-x86_64.rpm"
+  else
+    warn "could not build the print agent .rpm: /descargas/ offers only the .run installer"
+  fi
 }
 
 step_5() {
