@@ -62,3 +62,4 @@ lineterm
 iterdir
 rsplit
 backticks
+stdio
