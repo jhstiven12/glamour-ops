@@ -5278,6 +5278,7 @@
 3	'luz'
 1	'mafe.lopez@gmail.com'
 1	'mail client: %w'
+4	'mailto:'
 1	'mailto:admin@glamour.com.co'
 1	'makeup'
 3	'manageCashiers'
