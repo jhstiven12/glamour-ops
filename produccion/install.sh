@@ -78,6 +78,29 @@ set_var() {
   cat "$tmp" > "$file"; rm -f "$tmp"
 }
 
+# Web Push (sales notices of the panel): a P-256 pair in base64url, as the
+# browsers and the API expect it. Generated only once: rotating it would
+# unsubscribe every phone that already turned the notices on.
+ensure_vapid_keys() {
+  local public private der
+  public="$(read_var "$SECRETS_FILE" VAPID_PUBLIC_KEY)"
+  private="$(read_var "$SECRETS_FILE" VAPID_PRIVATE_KEY)"
+  if [[ -z "$public" || -z "$private" ]]; then
+    der="$(mktemp)"
+    # SEC1 DER of prime256v1: 121 bytes, the private scalar in 8-39 and the
+    # uncompressed public point in the last 65.
+    openssl ecparam -name prime256v1 -genkey -noout -outform DER -out "$der" 2>>"$LOG" \
+      && [[ "$(wc -c < "$der")" -eq 121 ]] || { rm -f "$der"; fail "the VAPID keys could not be generated"; }
+    private="$(head -c 39 "$der" | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+    public="$(tail -c 65 "$der" | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+    rm -f "$der"
+    set_var "$SECRETS_FILE" VAPID_PUBLIC_KEY "$public"
+    set_var "$SECRETS_FILE" VAPID_PRIVATE_KEY "$private"
+  fi
+  VAPID_PUBLIC_KEY="$public"; VAPID_PRIVATE_KEY="$private"
+  export VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY
+}
+
 # Generates the secret only if it does not exist: repeating the install rotates nothing.
 ensure_secret() {
   local key="$1" generator="$2" current
@@ -617,6 +640,7 @@ step_7() {
   # Encrypts the register credentials in the database (AES-256). If it is lost, the POS
   # asks Authentik for them again on each cashier's next login.
   ensure_secret POS_CREDENTIAL_KEY "random_hex 32"
+  ensure_vapid_keys
   ensure_secret AUTHENTIK_PG_PASSWORD "random_password 40"
   ensure_secret AUTHENTIK_SECRET_KEY "random_password 60"
   ensure_secret AUTHENTIK_BOOTSTRAP_PASSWORD "random_password 24"
@@ -680,6 +704,10 @@ S2S_SCOPE=glamour-pos
 POS_CLIENT_ID=glamour-pos
 POS_CLIENT_SECRET=${POS_CLIENT_SECRET:-}
 POS_CREDENTIAL_KEY=${POS_CREDENTIAL_KEY}
+
+VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY:-}
+VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
+VAPID_SUBJECT=mailto:${ADMIN_EMAIL}
 
 AUTHENTIK_TOKEN=${AUTHENTIK_TOKEN_CONSULTA:-}
 AUTHENTIK_TOKEN_POS=${AUTHENTIK_TOKEN_POS:-}
